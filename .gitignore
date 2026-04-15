@@ -5,6 +5,16 @@
 #No build directories thanks
 build
 
+#Boxer source is a separate project
+BOXER_SOURCE/
+
+#VICE build artifacts
+libvice_x64sc.a
+.vice_objects/
+
+#C64 ROMs are non-redistributable
+C64 ROMs/
+
 #Ignore user-specific stuff in .xcodeproj bundles
 *.pbxuser
 *.perspective
