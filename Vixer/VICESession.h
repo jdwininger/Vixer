@@ -23,6 +23,32 @@
 
 NS_ASSUME_NONNULL_BEGIN
 
+// -------------------------------------------------------------------------
+// Per-gamebox inspector setting keys
+// Stored via -setGameSetting:forKey: so each gamebox remembers its own
+// hardware and display configuration independently of global preferences.
+
+extern NSString * const VICEGameSettingCPUSpeed;            ///< NSInteger percent (e.g. 100)
+extern NSString * const VICEGameSettingTVStandard;          ///< NSInteger: 0=PAL, 1=NTSC
+extern NSString * const VICEGameSettingSID1Model;           ///< NSInteger: 0=6581, 1=8580
+extern NSString * const VICEGameSettingExtraSIDCount;       ///< NSInteger: 0–2
+extern NSString * const VICEGameSettingSID2Model;           ///< NSInteger: 0=6581, 1=8580
+extern NSString * const VICEGameSettingSID2Address;         ///< NSInteger (e.g. 0xDE00)
+extern NSString * const VICEGameSettingSID3Model;           ///< NSInteger
+extern NSString * const VICEGameSettingSID3Address;         ///< NSInteger
+extern NSString * const VICEGameSettingTrueDriveEmulation;  ///< BOOL
+extern NSString * const VICEGameSettingWarpOnStartup;       ///< BOOL
+extern NSString * const VICEGameSettingSIDFilter;           ///< BOOL
+extern NSString * const VICEGameSettingSIDSampling;         ///< NSInteger: 0=Fast, 1=Interp, 2=Resamp
+extern NSString * const VICEGameSettingREUEnabled;          ///< BOOL
+extern NSString * const VICEGameSettingREUSizeKB;           ///< NSInteger KB (128–16384)
+extern NSString * const VICEGameSettingRenderingStyle;      ///< NSInteger (VICERenderingStyle)
+extern NSString * const VICEGameSettingBorderMode;          ///< NSInteger (VICE border mode: 0,1,3)
+extern NSString * const VICEGameSettingGamepadPort;         ///< NSInteger: 0=port1, 1=port2
+extern NSString * const VICEGameSettingMouseJoystick;       ///< BOOL
+extern NSString * const VICEGameSettingMousePort;           ///< NSInteger: 0=port1, 1=port2
+extern NSString * const VICEGameSettingAutoFire;            ///< BOOL
+extern NSString * const VICEGameSettingAutoFireRate;        ///< NSInteger Hz (e.g. 4, 8, 15)
 
 @interface VICESession : NSDocument <VICEEmulatorDelegate>
 
@@ -83,6 +109,13 @@ NS_ASSUME_NONNULL_BEGIN
 /** Per-game integer setting. */
 - (void)setGameSetting:(id)value forKey:(NSString *)key;
 - (nullable id)gameSettingForKey:(NSString *)key;
+
+/**
+ * Begin emulation.  Called automatically by makeWindowControllers when the
+ * session is opened normally; also called by VICEWindowController when
+ * swapping a session into an existing window without creating a new one.
+ */
+- (void)startEmulation;
 
 @end
 

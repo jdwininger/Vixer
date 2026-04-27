@@ -41,6 +41,13 @@ NS_ASSUME_NONNULL_BEGIN
 - (void)wireSession:(VICESession *)session;
 
 /**
+ * Close the current session and load a new gamebox URL into this same window.
+ * Used by the library drawer so clicking a game reuses the existing window
+ * instead of opening a new one.
+ */
+- (void)loadGameboxURL:(NSURL *)url;
+
+/**
  * Deliver a new RGBA frame to the rendering view.
  * Safe to call from any thread.
  */
@@ -58,6 +65,9 @@ NS_ASSUME_NONNULL_BEGIN
  * Must be called from the main thread.
  */
 - (void)updateDriveState:(NSUInteger)state ledColors:(nullable NSArray<NSNumber *> *)ledColors;
+
+/** Capture the current C64 frame and present a Save panel to save it as a PNG. */
+- (IBAction)takeScreenshot:(id)sender;
 
 @end
 

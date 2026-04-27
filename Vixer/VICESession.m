@@ -9,6 +9,8 @@
 #import "VICEWindowController.h"
 #import "VICEInspectorController.h"
 #import "VICEAppController+VICESupportFiles.h"
+#import "VICEAppController.h"
+#import "VICELibraryController.h"
 
 // User-default keys (also defined in VICEPreferencesController.m)
 static NSString * const VICEPrefsUseNTSCKey          = @"VICEPrefsUseNTSC";
@@ -24,6 +26,32 @@ static NSString * const VICEPrefsWarpOnStartupKey    = @"VICEPrefsWarpOnStartup"
 static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSettings.";
 
 // -------------------------------------------------------------------------
+// Per-gamebox setting key definitions
+// -------------------------------------------------------------------------
+
+NSString * const VICEGameSettingCPUSpeed           = @"cpuSpeed";
+NSString * const VICEGameSettingTVStandard         = @"tvStandard";
+NSString * const VICEGameSettingSID1Model          = @"sid1Model";
+NSString * const VICEGameSettingExtraSIDCount      = @"extraSIDCount";
+NSString * const VICEGameSettingSID2Model          = @"sid2Model";
+NSString * const VICEGameSettingSID2Address        = @"sid2Address";
+NSString * const VICEGameSettingSID3Model          = @"sid3Model";
+NSString * const VICEGameSettingSID3Address        = @"sid3Address";
+NSString * const VICEGameSettingTrueDriveEmulation = @"trueDriveEmulation";
+NSString * const VICEGameSettingWarpOnStartup      = @"warpOnStartup";
+NSString * const VICEGameSettingSIDFilter          = @"sidFilter";
+NSString * const VICEGameSettingSIDSampling        = @"sidSampling";
+NSString * const VICEGameSettingREUEnabled         = @"reuEnabled";
+NSString * const VICEGameSettingREUSizeKB          = @"reuSizeKB";
+NSString * const VICEGameSettingRenderingStyle     = @"renderingStyle";
+NSString * const VICEGameSettingBorderMode         = @"borderMode";
+NSString * const VICEGameSettingGamepadPort        = @"gamepadPort";
+NSString * const VICEGameSettingMouseJoystick      = @"mouseJoystick";
+NSString * const VICEGameSettingMousePort          = @"mousePort";
+NSString * const VICEGameSettingAutoFire           = @"autoFire";
+NSString * const VICEGameSettingAutoFireRate       = @"autoFireRate";
+
+// -------------------------------------------------------------------------
 // Private interface
 // -------------------------------------------------------------------------
 
@@ -32,6 +60,8 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
 @property (nonatomic, readwrite, nullable) VICEGamebox *gamebox;
 @property (nonatomic, readwrite, getter=isRunning) BOOL running;
 @property (nonatomic) NSMutableDictionary<NSNumber *, VICEDisk *> *mountedDisksInternal;
+// Additional bundled disks (beyond the autostart disk) to mount on drives 9–11 at startup.
+@property (nonatomic) NSArray<NSURL *> *additionalDiskURLs;
 @end
 
 
@@ -89,7 +119,20 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
     // Bind the inspector to this session when it becomes the active document
     [VICEInspectorController sharedController].representedSession = self;
 
+    // A game session window is about to appear — ensure the library/welcome window
+    // is not shown on top of it.  This is the reliable hide point regardless of
+    // whether application:openFile: fires before or after applicationDidFinishLaunching:.
+    VICEAppController *app = (VICEAppController *)[NSDocumentController sharedDocumentController];
+    if (app.libraryController.isWindowLoaded) {
+        [app.libraryController.window orderOut:nil];
+    }
+
     // Start emulation now that the window infrastructure is ready.
+    [self startEmulation];
+}
+
+- (void)startEmulation
+{
     [self _startEmulation];
 }
 
@@ -165,6 +208,22 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
         [self _trackAutostartURL:_targetURL forUnit:VICEDriveUnit8];
     }
 
+    // Collect additional bundled disks (all disks except the primary drive-8 disk)
+    // so they can be pre-mounted in drives 9–11 for easy swapping.
+    self.additionalDiskURLs = nil;
+    if (_gamebox) {
+        NSArray<NSURL *> *allDisks = _gamebox.bundledDiskURLs;
+        NSURL *primaryURL = _emulator.autostartURL ?: _emulator.attachDiskURL;
+        if (allDisks.count > 1 && primaryURL) {
+            NSMutableArray<NSURL *> *extra = [NSMutableArray array];
+            for (NSURL *u in allDisks) {
+                if (![u.path isEqualToString:primaryURL.path])
+                    [extra addObject:u];
+            }
+            if (extra.count) self.additionalDiskURLs = [extra copy];
+        }
+    }
+
     VICEEmulator *existing = [VICEEmulator currentEmulator];
     if (existing) {
         // VICE cannot be restarted in-process once machine_shutdown() has been
@@ -175,18 +234,60 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
         NSURL *pendingAttach    = _emulator.attachDiskURL;
         _emulator = existing;
         _emulator.delegate = self;
-        _emulator.useNTSC            = [defaults boolForKey:VICEPrefsUseNTSCKey];
-        _emulator.sidModel           = (NSUInteger)[defaults integerForKey:VICEPrefsSIDModelKey];
-        _emulator.extraSIDCount      = (NSUInteger)[defaults integerForKey:VICEPrefsExtraSIDCountKey];
+        _emulator.useNTSC            = [self _boolSettingForGameboxKey:VICEGameSettingTVStandard
+                                                              globalKey:VICEPrefsUseNTSCKey
+                                                           defaultValue:NO];
+        _emulator.sidModel           = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID1Model
+                                                                         globalKey:VICEPrefsSIDModelKey
+                                                                      defaultValue:0];
+        _emulator.extraSIDCount      = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingExtraSIDCount
+                                                                         globalKey:VICEPrefsExtraSIDCountKey
+                                                                      defaultValue:0];
         if (_emulator.extraSIDCount >= 1) {
-            _emulator.sid2Model   = (NSUInteger)[defaults integerForKey:VICEPrefsSID2ModelKey];
-            _emulator.sid2Address = (NSUInteger)[defaults integerForKey:VICEPrefsSID2AddressKey];
+            _emulator.sid2Model   = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID2Model
+                                                                       globalKey:VICEPrefsSID2ModelKey
+                                                                    defaultValue:0];
+            _emulator.sid2Address = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID2Address
+                                                                       globalKey:VICEPrefsSID2AddressKey
+                                                                    defaultValue:0xDE00];
         }
         if (_emulator.extraSIDCount >= 2) {
-            _emulator.sid3Model   = (NSUInteger)[defaults integerForKey:VICEPrefsSID3ModelKey];
-            _emulator.sid3Address = (NSUInteger)[defaults integerForKey:VICEPrefsSID3AddressKey];
+            _emulator.sid3Model   = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID3Model
+                                                                       globalKey:VICEPrefsSID3ModelKey
+                                                                    defaultValue:0];
+            _emulator.sid3Address = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID3Address
+                                                                       globalKey:VICEPrefsSID3AddressKey
+                                                                    defaultValue:0xDF00];
         }
-        _emulator.trueDriveEmulation = [defaults boolForKey:VICEPrefsTrueDriveKey];
+        _emulator.trueDriveEmulation = [self _boolSettingForGameboxKey:VICEGameSettingTrueDriveEmulation
+                                                              globalKey:VICEPrefsTrueDriveKey
+                                                           defaultValue:NO];
+        // CPU speed (0 = unlimited; store percent, 0 means use VICE default)
+        NSInteger savedSpeed = [self _intSettingForGameboxKey:VICEGameSettingCPUSpeed
+                                                    globalKey:nil
+                                                 defaultValue:0];
+        if (savedSpeed > 0) _emulator.emulationSpeed = savedSpeed;
+        // Border mode
+        NSInteger savedBorderMode = [self _intSettingForGameboxKey:VICEGameSettingBorderMode
+                                                         globalKey:nil
+                                                      defaultValue:-1];
+        if (savedBorderMode >= 0) _emulator.borderMode = (NSUInteger)savedBorderMode;
+        // SID filter & sampling
+        id sidFilterVal = [self gameSettingForKey:VICEGameSettingSIDFilter];
+        if (sidFilterVal) _emulator.sidFilterEnabled = [sidFilterVal boolValue];
+        id sidSamplingVal = [self gameSettingForKey:VICEGameSettingSIDSampling];
+        if (sidSamplingVal) _emulator.sidSamplingMethod = (NSUInteger)[sidSamplingVal integerValue];
+        // REU
+        BOOL reuOn = [self _boolSettingForGameboxKey:VICEGameSettingREUEnabled
+                                           globalKey:nil
+                                        defaultValue:NO];
+        _emulator.reuEnabled = reuOn;
+        if (reuOn) {
+            NSInteger reuKB = [self _intSettingForGameboxKey:VICEGameSettingREUSizeKB
+                                                   globalKey:nil
+                                                defaultValue:512];
+            _emulator.reuSize = (NSUInteger)reuKB;
+        }
         // Always start a new game at normal speed.  If the preference says
         // warp-on-startup we still want to start clean; the user can enable
         // warp manually.  More importantly, if the previous session left warp
@@ -232,23 +333,78 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
             // No content to load — just reset for a fresh BASIC prompt.
             [_emulator hardReset];
         }
+
+        // Pre-mount additional bundled disks (disks 2, 3, 4) in drives 9–11
+        // so the user can swap them via the inspector when the game requests it.
+        NSUInteger extraUnit = VICEDriveUnit9;
+        for (NSURL *url in self.additionalDiskURLs) {
+            if (extraUnit > VICEDriveUnit11) break;
+            VICEDisk *d = [VICEDisk diskWithURL:url];
+            if (d) {
+                d.preferredUnit = extraUnit;
+                [self mountDisk:d autoRun:NO error:nil];
+            }
+            extraUnit++;
+        }
         return;
     }
 
     // First launch — start VICE for the first time.
-    _emulator.useNTSC            = [defaults boolForKey:VICEPrefsUseNTSCKey];
-    _emulator.sidModel           = (NSUInteger)[defaults integerForKey:VICEPrefsSIDModelKey];
-    _emulator.extraSIDCount      = (NSUInteger)[defaults integerForKey:VICEPrefsExtraSIDCountKey];
+    _emulator.useNTSC            = [self _boolSettingForGameboxKey:VICEGameSettingTVStandard
+                                                          globalKey:VICEPrefsUseNTSCKey
+                                                       defaultValue:NO];
+    _emulator.sidModel           = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID1Model
+                                                                     globalKey:VICEPrefsSIDModelKey
+                                                                  defaultValue:0];
+    _emulator.extraSIDCount      = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingExtraSIDCount
+                                                                     globalKey:VICEPrefsExtraSIDCountKey
+                                                                  defaultValue:0];
     if (_emulator.extraSIDCount >= 1) {
-        _emulator.sid2Model   = (NSUInteger)[defaults integerForKey:VICEPrefsSID2ModelKey];
-        _emulator.sid2Address = (NSUInteger)[defaults integerForKey:VICEPrefsSID2AddressKey];
+        _emulator.sid2Model   = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID2Model
+                                                                   globalKey:VICEPrefsSID2ModelKey
+                                                                defaultValue:0];
+        _emulator.sid2Address = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID2Address
+                                                                   globalKey:VICEPrefsSID2AddressKey
+                                                                defaultValue:0xDE00];
     }
     if (_emulator.extraSIDCount >= 2) {
-        _emulator.sid3Model   = (NSUInteger)[defaults integerForKey:VICEPrefsSID3ModelKey];
-        _emulator.sid3Address = (NSUInteger)[defaults integerForKey:VICEPrefsSID3AddressKey];
+        _emulator.sid3Model   = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID3Model
+                                                                   globalKey:VICEPrefsSID3ModelKey
+                                                                defaultValue:0];
+        _emulator.sid3Address = (NSUInteger)[self _intSettingForGameboxKey:VICEGameSettingSID3Address
+                                                                   globalKey:VICEPrefsSID3AddressKey
+                                                                defaultValue:0xDF00];
     }
-    _emulator.trueDriveEmulation = [defaults boolForKey:VICEPrefsTrueDriveKey];
-    _emulator.warpEnabled        = [defaults boolForKey:VICEPrefsWarpOnStartupKey];
+    _emulator.trueDriveEmulation = [self _boolSettingForGameboxKey:VICEGameSettingTrueDriveEmulation
+                                                          globalKey:VICEPrefsTrueDriveKey
+                                                       defaultValue:NO];
+    _emulator.warpEnabled        = [self _boolSettingForGameboxKey:VICEGameSettingWarpOnStartup
+                                                          globalKey:VICEPrefsWarpOnStartupKey
+                                                       defaultValue:NO];
+    // CPU speed
+    NSInteger savedSpeedFirst = [self _intSettingForGameboxKey:VICEGameSettingCPUSpeed
+                                                     globalKey:nil
+                                                  defaultValue:0];
+    if (savedSpeedFirst > 0) _emulator.emulationSpeed = savedSpeedFirst;
+    // Border mode
+    NSInteger savedBorderFirst = [self _intSettingForGameboxKey:VICEGameSettingBorderMode
+                                                      globalKey:nil
+                                                   defaultValue:-1];
+    if (savedBorderFirst >= 0) _emulator.borderMode = (NSUInteger)savedBorderFirst;
+    // SID filter & sampling
+    id sidFilterFirst = [self gameSettingForKey:VICEGameSettingSIDFilter];
+    if (sidFilterFirst) _emulator.sidFilterEnabled = [sidFilterFirst boolValue];
+    id sidSamplingFirst = [self gameSettingForKey:VICEGameSettingSIDSampling];
+    if (sidSamplingFirst) _emulator.sidSamplingMethod = (NSUInteger)[sidSamplingFirst integerValue];
+    // REU
+    BOOL reuFirst = [self _boolSettingForGameboxKey:VICEGameSettingREUEnabled globalKey:nil defaultValue:NO];
+    _emulator.reuEnabled = reuFirst;
+    if (reuFirst) {
+        NSInteger reuKBFirst = [self _intSettingForGameboxKey:VICEGameSettingREUSizeKB
+                                                    globalKey:nil
+                                                 defaultValue:512];
+        _emulator.reuSize = (NSUInteger)reuKBFirst;
+    }
     _emulator.dataDirectoryURL   = romsURL;
 
     [_emulator start];
@@ -354,6 +510,32 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
 }
 
 // -------------------------------------------------------------------------
+// Private helpers — gamebox-overridable settings
+// -------------------------------------------------------------------------
+
+/** Read a per-gamebox integer setting, falling back to a global default. */
+- (NSInteger)_intSettingForGameboxKey:(NSString *)gKey
+                             globalKey:(NSString *)uKey
+                          defaultValue:(NSInteger)def
+{
+    id val = [self gameSettingForKey:gKey];
+    if (val) return [val integerValue];
+    id global = [[NSUserDefaults standardUserDefaults] objectForKey:uKey];
+    return global ? [global integerValue] : def;
+}
+
+/** Read a per-gamebox boolean setting, falling back to a global default. */
+- (BOOL)_boolSettingForGameboxKey:(NSString *)gKey
+                         globalKey:(NSString *)uKey
+                      defaultValue:(BOOL)def
+{
+    id val = [self gameSettingForKey:gKey];
+    if (val) return [val boolValue];
+    id global = [[NSUserDefaults standardUserDefaults] objectForKey:uKey];
+    return global ? [global boolValue] : def;
+}
+
+// -------------------------------------------------------------------------
 // VICEEmulatorDelegate
 // -------------------------------------------------------------------------
 
@@ -361,6 +543,7 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
 {
     // Capture whether there's content to autostart before hitting the main queue.
     BOOL hasAutostart = (emulator.autostartURL != nil);
+    NSArray<NSURL *> *extraDisks = self.additionalDiskURLs;
     dispatch_async(dispatch_get_main_queue(), ^{
         self.running = YES;
         // If there's content to load, run in warp until the user presses a key
@@ -369,6 +552,18 @@ static NSString * const VICESessionSettingsDefaultsPrefix = @"com.vixer.gameSett
         if (hasAutostart && [[NSUserDefaults standardUserDefaults] boolForKey:VICEPrefsWarpOnStartupKey]) {
             [emulator enableWarpUntilInput];
         }
+        // Pre-mount additional bundled disks (disks 2, 3, 4) into drives 9–11.
+        NSUInteger extraUnit = VICEDriveUnit9;
+        for (NSURL *url in extraDisks) {
+            if (extraUnit > VICEDriveUnit11) break;
+            VICEDisk *d = [VICEDisk diskWithURL:url];
+            if (d) {
+                d.preferredUnit = extraUnit;
+                [self mountDisk:d autoRun:NO error:nil];
+            }
+            extraUnit++;
+        }
+        self.additionalDiskURLs = nil;
     });
 }
 

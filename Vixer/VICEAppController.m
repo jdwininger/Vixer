@@ -22,6 +22,7 @@ static const NSInteger kMenuTagCRT      = 203;
 
 @implementation VICEAppController {
     VICELibraryController *_libraryController;
+    BOOL _receivedFileAtLaunch;  // set before applicationDidFinishLaunching if Finder opened a file
 }
 
 // -------------------------------------------------------------------------
@@ -63,8 +64,9 @@ static const NSInteger kMenuTagCRT      = 203;
     // they display cleanly regardless of when they were created.
     [self _hideExtensionOnExistingGameboxes];
 
-    // If Finder opened a file, documents are already loaded — skip the library.
-    if (self.documents.count == 0) {
+    // If Finder opened a file, application:openFile: or application:openURLs: will
+    // have set _receivedFileAtLaunch before this point — skip the welcome window.
+    if (!_receivedFileAtLaunch) {
         [self.libraryController showLibrary];
     }
 }
@@ -96,6 +98,9 @@ static const NSInteger kMenuTagCRT      = 203;
 
 - (void)application:(NSApplication *)sender
 openURLs:(NSArray<NSURL *> *)urls {
+    _receivedFileAtLaunch = YES;
+    // Hide the library window immediately — user is opening a file directly.
+    if (_libraryController.isWindowLoaded) [_libraryController.window orderOut:nil];
     for (NSURL *url in urls) {
         [self openDocumentWithContentsOfURL:url
                                     display:YES
@@ -117,6 +122,8 @@ openURLs:(NSArray<NSURL *> *)urls {
 
 - (BOOL)application:(NSApplication *)sender openFile:(NSString *)filename
 {
+    _receivedFileAtLaunch = YES;
+    if (_libraryController.isWindowLoaded) [_libraryController.window orderOut:nil];
     NSURL *url = [NSURL fileURLWithPath:filename];
     [self openDocumentWithContentsOfURL:url display:YES completionHandler:^(NSDocument *doc,
                                                                              BOOL wasOpen,

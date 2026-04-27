@@ -10,6 +10,7 @@
 #import "VICEGamebox.h"
 #import "VICEInspectorController.h"
 #import "VICELibraryPopoverController.h"
+#import "VICEDocumentsPopoverController.h"
 
 // Number of drive LEDs shown in the status bar (drives 8–11).
 static const NSUInteger kDriveLEDCount    = 4;
@@ -19,6 +20,7 @@ static const CGFloat    kDriveLEDSpacing  = 5.0;
 static NSString * const kToolbarID              = @"VICEWindowToolbar";
 static NSString * const kToolbarItemMenu        = @"VICEToolbarMenu";
 static NSString * const kToolbarItemLibrary     = @"VICEToolbarLibrary";
+static NSString * const kToolbarItemDocuments   = @"VICEToolbarDocuments";
 static NSString * const kToolbarItemPause       = @"VICEToolbarPause";
 static NSString * const kToolbarItemPlay        = @"VICEToolbarPlay";
 static NSString * const kToolbarItemWarp        = @"VICEToolbarWarp";
@@ -30,6 +32,46 @@ static NSString * const kToolbarItemInspector   = @"VICEToolbarInspector";
 @property (nonatomic, strong) NSArray<NSView *> *driveLEDs;  // 4 coloured circles
 @property (nonatomic, strong) NSSegmentedControl *portSegment;
 @property (nonatomic, strong) VICELibraryPopoverController *libraryPopover;
+@property (nonatomic, strong) VICEDocumentsPopoverController *documentsPopover;
+@end
+
+// ---------------------------------------------------------------------------
+// Hover-highlight wrapper for status bar segment controls
+// ---------------------------------------------------------------------------
+@interface VICEHoverWrap : NSView
+- (instancetype)initWithControl:(NSView *)control;
+@end
+
+@implementation VICEHoverWrap {
+    NSTrackingArea *_ta;
+    BOOL _hovered;
+}
+- (instancetype)initWithControl:(NSView *)control {
+    self = [super initWithFrame:NSInsetRect(control.frame, -4, -3)];
+    if (!self) return nil;
+    self.wantsLayer = YES;
+    self.layer.cornerRadius = 6.0;
+    // Re-centre control inside the expanded frame
+    control.frame = NSMakeRect(4, 3, control.frame.size.width, control.frame.size.height);
+    [self addSubview:control];
+    return self;
+}
+- (void)updateTrackingAreas {
+    [super updateTrackingAreas];
+    if (_ta) [self removeTrackingArea:_ta];
+    _ta = [[NSTrackingArea alloc] initWithRect:self.bounds
+                                       options:(NSTrackingMouseEnteredAndExited | NSTrackingActiveInKeyWindow)
+                                         owner:self userInfo:nil];
+    [self addTrackingArea:_ta];
+}
+- (void)mouseEntered:(NSEvent *)e { _hovered = YES;  [self setNeedsDisplay:YES]; }
+- (void)mouseExited:(NSEvent *)e  { _hovered = NO;   [self setNeedsDisplay:YES]; }
+- (void)drawRect:(NSRect)r {
+    if (_hovered) {
+        [[NSColor colorWithWhite:1.0 alpha:0.10] setFill];
+        [[NSBezierPath bezierPathWithRoundedRect:self.bounds xRadius:6 yRadius:6] fill];
+    }
+}
 @end
 
 // C64 PAL canvas dimensions (VICE x64sc default)
@@ -59,8 +101,10 @@ static const CGFloat kStatusBarHeight = 36.0;
                                  backing:NSBackingStoreBuffered
                                    defer:NO];   // defer:NO so contentView has real bounds
     win.title = @"Vixer";
+    win.titlebarAppearsTransparent = YES;
     win.minSize = NSMakeSize(kC64Width, kC64Height + kStatusBarHeight);
-    win.backgroundColor = [NSColor blackColor];
+    win.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0];
+    win.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
 
     self = [super initWithWindow:win];
     if (!self) return nil;
@@ -92,12 +136,13 @@ static const CGFloat kStatusBarHeight = 36.0;
     _renderingView.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [win.contentView addSubview:_renderingView];
 
-    // Status bar at the bottom
+    // Status bar at the bottom — slightly darker C64 blue
     NSRect statusRect = NSMakeRect(0, 0, contentSize.width, kStatusBarHeight);
     NSView *statusBar = [[NSView alloc] initWithFrame:statusRect];
     statusBar.autoresizingMask = NSViewWidthSizable;
     statusBar.wantsLayer = YES;
-    statusBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.314 green:0.204 blue:0.118 alpha:1.0].CGColor;
+    statusBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0].CGColor;
+    statusBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [win.contentView addSubview:statusBar];
 
     // ---- Breakout controls (left side) — native segmented controls ----
@@ -121,7 +166,9 @@ static const CGFloat kStatusBarHeight = 36.0;
     resetSeg.segmentStyle = NSSegmentStyleRounded;
     resetSeg.frame        = NSMakeRect(segX, segY, 60, segH);
     resetSeg.toolTip      = @"Soft reset | Hard reset";
-    [statusBar addSubview:resetSeg];
+    VICEHoverWrap *resetWrap = [[VICEHoverWrap alloc] initWithControl:resetSeg];
+    resetWrap.frame = NSMakeRect(segX - 4, segY - 3, 60 + 8, segH + 6);
+    [statusBar addSubview:resetWrap];
     segX += 60 + 8;
 
     // Snapshot group: quick save | quick load  (momentary)
@@ -138,7 +185,9 @@ static const CGFloat kStatusBarHeight = 36.0;
     snapSeg.segmentStyle = NSSegmentStyleRounded;
     snapSeg.frame        = NSMakeRect(segX, segY, 60, segH);
     snapSeg.toolTip      = @"Quick save | Quick load";
-    [statusBar addSubview:snapSeg];
+    VICEHoverWrap *snapWrap = [[VICEHoverWrap alloc] initWithControl:snapSeg];
+    snapWrap.frame = NSMakeRect(segX - 4, segY - 3, 60 + 8, segH + 6);
+    [statusBar addSubview:snapWrap];
     segX += 60 + 8;
 
     // Port selector: P1 | P2  (sticky toggle)
@@ -151,7 +200,9 @@ static const CGFloat kStatusBarHeight = 36.0;
     _portSegment.frame        = NSMakeRect(segX, segY, 72, segH);
     _portSegment.toolTip      = @"Gamepad joystick port";
     [_portSegment setSelectedSegment:1];  // port 2 by default
-    [statusBar addSubview:_portSegment];
+    VICEHoverWrap *portWrap = [[VICEHoverWrap alloc] initWithControl:_portSegment];
+    portWrap.frame = NSMakeRect(segX - 4, segY - 3, 72 + 8, segH + 6);
+    [statusBar addSubview:portWrap];
     segX += 72 + 10;
 
     CGFloat buttonsEndX = segX;
@@ -165,7 +216,7 @@ static const CGFloat kStatusBarHeight = 36.0;
         NSView *led = [[NSView alloc] initWithFrame:NSMakeRect(ledX, ledY, kDriveLEDSize, kDriveLEDSize)];
         led.wantsLayer = YES;
         led.layer.cornerRadius = kDriveLEDSize * 0.5;
-        led.layer.backgroundColor = [NSColor colorWithCalibratedWhite:0.25 alpha:1.0].CGColor;
+        led.layer.backgroundColor = [NSColor colorWithSRGBRed:0.290 green:0.235 blue:0.180 alpha:1.0].CGColor;
         led.autoresizingMask = NSViewMinXMargin;
         [statusBar addSubview:led];
         [leds addObject:led];
@@ -182,7 +233,7 @@ static const CGFloat kStatusBarHeight = 36.0;
     _statusLabel.drawsBackground  = NO;
     _statusLabel.editable         = NO;
     _statusLabel.selectable       = NO;
-    _statusLabel.textColor        = [NSColor colorWithCalibratedWhite:0.8 alpha:1.0];
+    _statusLabel.textColor        = [NSColor colorWithSRGBRed:0.780 green:0.700 blue:0.578 alpha:1.0];
     _statusLabel.font             = [NSFont monospacedSystemFontOfSize:11.0
                                                                 weight:NSFontWeightRegular];
     _statusLabel.autoresizingMask = NSViewWidthSizable;
@@ -295,6 +346,42 @@ static const CGFloat kStatusBarHeight = 36.0;
     if (name.length) self.window.title = name;
 }
 
+- (void)loadGameboxURL:(NSURL *)url
+{
+    // Detach THIS window controller from the current session BEFORE closing it.
+    // If we don't, NSDocument.close removes all its window controllers and
+    // closes their windows — taking our emulation window with it.
+    VICESession *oldSession = (VICESession *)self.document;
+    if (oldSession) {
+        [oldSession removeWindowController:self];  // unlinks self.document too
+        [oldSession close];                        // now safe — our window isn't in its list
+    }
+
+    // Build the new session directly — bypassing makeWindowControllers so we
+    // reuse this window controller instead of creating a fresh window.
+    NSError *err = nil;
+    VICESession *session = [[VICESession alloc] initWithContentsOfURL:url
+                                                               ofType:@"com.vixer.gamebox"
+                                                                error:&err];
+    if (!session || err) {
+        if (err) [NSApp presentError:err];
+        return;
+    }
+
+    // Register with the document controller so the app tracks it.
+    [[NSDocumentController sharedDocumentController] addDocument:session];
+
+    // Wire this window controller to the new session (sets the document pointer).
+    [session addWindowController:self];
+    [self wireSession:session];
+
+    // Bind inspector
+    [VICEInspectorController sharedController].representedSession = session;
+
+    // Begin emulation
+    [session startEmulation];
+}
+
 // -------------------------------------------------------------------------
 // Breakout bar actions
 // -------------------------------------------------------------------------
@@ -366,7 +453,19 @@ static const CGFloat kStatusBarHeight = 36.0;
     if (!self.libraryPopover) {
         self.libraryPopover = [[VICELibraryPopoverController alloc] init];
     }
+    // Close the documents drawer if open, then toggle the library
+    [self.documentsPopover close];
     [self.libraryPopover toggleForWindow:self.window];
+}
+
+- (IBAction)openDocuments:(id)sender {
+    if (!self.documentsPopover) {
+        self.documentsPopover = [[VICEDocumentsPopoverController alloc] init];
+    }
+    // Close the library drawer if open, then toggle the documents drawer
+    [self.libraryPopover close];
+    VICESession *session = (VICESession *)self.document;
+    [self.documentsPopover toggleForWindow:self.window gamebox:session.gamebox];
 }
 
 - (IBAction)pauseEmulation:(id)sender {
@@ -392,6 +491,26 @@ static const CGFloat kStatusBarHeight = 36.0;
     [session.emulator setIntResource:@"SoundVolume" value:(int)sender.doubleValue];
 }
 
+- (IBAction)takeScreenshot:(id)sender {
+    (void)sender;
+    NSData *pngData = [_renderingView captureScreenshotPNGData];
+    if (!pngData) {
+        NSBeep();
+        return;
+    }
+    NSSavePanel *sp = [NSSavePanel savePanel];
+    sp.allowedFileTypes = @[@"png"];  // NOLINT: allowedContentTypes requires macOS 12+ import
+    sp.nameFieldStringValue = @"C64 Screenshot.png";
+    [sp beginSheetModalForWindow:self.window completionHandler:^(NSModalResponse r) {
+        if (r != NSModalResponseOK || !sp.URL) return;
+        NSError *err = nil;
+        [pngData writeToURL:sp.URL options:NSDataWritingAtomic error:&err];
+        if (err) {
+            [[NSAlert alertWithError:err] runModal];
+        }
+    }];
+}
+
 // -------------------------------------------------------------------------
 // Inspector toggle
 // -------------------------------------------------------------------------
@@ -409,6 +528,7 @@ static const CGFloat kStatusBarHeight = 36.0;
     (void)toolbar;
     return @[
         kToolbarItemLibrary,
+        kToolbarItemDocuments,
         NSToolbarFlexibleSpaceItemIdentifier,
         kToolbarItemPause,
         kToolbarItemPlay,
@@ -472,6 +592,17 @@ static const CGFloat kStatusBarHeight = 36.0;
         item.action  = @selector(openLibrary:);
         item.image = [[NSImage imageWithSystemSymbolName:@"books.vertical.fill"
                                 accessibilityDescription:@"Library"]
+                      imageWithSymbolConfiguration:cfg];
+        return item;
+    }
+    if ([itemIdentifier isEqualToString:kToolbarItemDocuments]) {
+        NSToolbarItem *item = [[NSToolbarItem alloc] initWithItemIdentifier:itemIdentifier];
+        item.label   = @"";
+        item.toolTip = @"Game documents\u2026";
+        item.target  = self;
+        item.action  = @selector(openDocuments:);
+        item.image = [[NSImage imageWithSystemSymbolName:@"doc.on.doc"
+                                accessibilityDescription:@"Documents"]
                       imageWithSymbolConfiguration:cfg];
         return item;
     }

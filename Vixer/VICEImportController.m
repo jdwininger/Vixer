@@ -20,14 +20,15 @@ static const CGFloat kContentH  = 246.0;  // main content area height
 static const CGFloat kBarH      =  44.0;  // bottom button bar height
 static const CGFloat kTotalH    = kContentH + kBarH;  // 290
 
-// Colours — dark blue palette matching the library panel
-#define kBG       [NSColor colorWithSRGBRed:0.264 green:0.229 blue:0.204 alpha:1.0]
-#define kBarBG    [NSColor colorWithSRGBRed:0.314 green:0.204 blue:0.118 alpha:1.0]
-#define kPrimary  [NSColor colorWithWhite:0.93 alpha:1.0]
-#define kSecondary [NSColor colorWithSRGBRed:0.82 green:0.74 blue:0.68 alpha:1.0]
-#define kHintText  [NSColor colorWithSRGBRed:0.56 green:0.48 blue:0.44 alpha:1.0]
-#define kDash      [NSColor colorWithSRGBRed:0.66 green:0.53 blue:0.46 alpha:0.75]
-#define kDropHL    [NSColor colorWithSRGBRed:0.631 green:0.408 blue:0.235 alpha:1.0]
+// Colours — C64 hardware two-tone (tan panels, brown bars)
+#define kPanelBG   [NSColor colorWithSRGBRed:0.780 green:0.700 blue:0.578 alpha:1.0]
+#define kBarBG     [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0]
+#define kBG        kPanelBG
+#define kPrimary   [NSColor colorWithSRGBRed:0.118 green:0.086 blue:0.055 alpha:1.0]
+#define kSecondary [NSColor colorWithSRGBRed:0.380 green:0.305 blue:0.225 alpha:1.0]
+#define kHintText  [NSColor colorWithSRGBRed:0.520 green:0.430 blue:0.330 alpha:1.0]
+#define kDash      [NSColor colorWithSRGBRed:0.430 green:0.350 blue:0.265 alpha:0.7]
+#define kDropHL    [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0]
 
 // ----------------------------------------------------------------------------
 // Helpers
@@ -95,7 +96,7 @@ static NSString *gameNameFromFilename(NSString *filename) {
 - (void)drawRect:(NSRect)dirty {
     NSRect b = self.bounds;
 
-    // Background
+    // Background — match panel blue
     [kBG setFill];
     NSRectFill(b);
 
@@ -247,7 +248,7 @@ static NSString *gameNameFromFilename(NSString *filename) {
     NSBezierPath *bg = [NSBezierPath bezierPathWithRoundedRect:b xRadius:10 yRadius:10];
 
     if (_image) {
-        [[NSColor colorWithWhite:0.15 alpha:1.0] setFill];
+        [[NSColor colorWithSRGBRed:0.780 green:0.700 blue:0.578 alpha:1.0] setFill];
         [bg fill];
         // Clip image to rounded rect
         [bg setClip];
@@ -256,7 +257,7 @@ static NSString *gameNameFromFilename(NSString *filename) {
                   fraction:1.0 respectFlipped:YES hints:nil];
     } else {
         // Placeholder: dark rounded square + disc icon
-        [[NSColor colorWithSRGBRed:0.18 green:0.22 blue:0.32 alpha:1.0] setFill];
+        [[NSColor colorWithSRGBRed:0.700 green:0.620 blue:0.500 alpha:1.0] setFill];
         [bg fill];
 
         NSImageSymbolConfiguration *cfg =
@@ -265,7 +266,7 @@ static NSString *gameNameFromFilename(NSString *filename) {
                                       accessibilityDescription:nil]
                           imageWithSymbolConfiguration:cfg];
         NSSize iSz = icon.size;
-        [[NSColor colorWithWhite:0.8 alpha:0.25] set];
+        [[NSColor colorWithSRGBRed:0.380 green:0.305 blue:0.225 alpha:0.35] set];
         [icon drawInRect:NSMakeRect((b.size.width  - iSz.width)  / 2.0,
                                     (b.size.height - iSz.height) / 2.0 + 4.0,
                                     iSz.width, iSz.height)
@@ -347,7 +348,8 @@ static NSString *gameNameFromFilename(NSString *filename) {
     win.titlebarAppearsTransparent = YES;
     win.titleVisibility            = NSWindowTitleHidden;
     win.movableByWindowBackground  = YES;
-    win.backgroundColor            = kBG;
+    win.backgroundColor            = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0];
+    win.appearance                 = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     win.minSize = win.maxSize      = NSMakeSize(kW, kTotalH);
 
     self = [super initWithWindow:win];
@@ -378,8 +380,11 @@ static NSString *gameNameFromFilename(NSString *filename) {
 
 - (void)_buildUI {
     NSView *content = self.window.contentView;
+
+    // Tan panel background — local Aqua appearance so controls render dark on light
     content.wantsLayer = YES;
-    content.layer.backgroundColor = kBG.CGColor;
+    content.layer.backgroundColor = kPanelBG.CGColor;
+    content.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
 
     NSRect pageFrame = NSMakeRect(0, kBarH, kW, kContentH);
 
@@ -396,14 +401,21 @@ static NSString *gameNameFromFilename(NSString *filename) {
 - (NSView *)_buildDropPage:(NSRect)frame {
     NSView *page = [[NSView alloc] initWithFrame:frame];
     page.wantsLayer = YES;
-    page.layer.backgroundColor = kBG.CGColor;
+    page.layer.backgroundColor = kPanelBG.CGColor;
 
-    // Custom window title drawn at the top (inside transparent titlebar area)
+    // Dark brown header covering the macOS titlebar zone
+    NSView *hdrBar = [[NSView alloc] initWithFrame:NSMakeRect(0, kContentH - 28, kW, 28)];
+    hdrBar.wantsLayer = YES;
+    hdrBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0].CGColor;
+    hdrBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [page addSubview:hdrBar];
+
+    // Window title — centred in the dark header
     NSTextField *title = [NSTextField labelWithString:@"Import a Game"];
-    title.font      = [NSFont systemFontOfSize:15 weight:NSFontWeightSemibold];
-    title.textColor = kPrimary;
+    title.font      = [NSFont systemFontOfSize:13 weight:NSFontWeightSemibold];
+    title.textColor = [NSColor colorWithSRGBRed:0.920 green:0.870 blue:0.790 alpha:1.0];
     title.alignment = NSTextAlignmentCenter;
-    title.frame     = NSMakeRect(0, kContentH - 36, kW, 24);
+    title.frame     = NSMakeRect(0, kContentH - 26, kW, 18);
     [page addSubview:title];
 
     // Drop zone — fills the area below the title
@@ -419,23 +431,30 @@ static NSString *gameNameFromFilename(NSString *filename) {
 - (NSView *)_buildCompletionPage:(NSRect)frame {
     NSView *page = [[NSView alloc] initWithFrame:frame];
     page.wantsLayer = YES;
-    page.layer.backgroundColor = kBG.CGColor;
+    page.layer.backgroundColor = kPanelBG.CGColor;
+
+    // Dark brown header covering the macOS titlebar zone
+    NSView *hdrBar = [[NSView alloc] initWithFrame:NSMakeRect(0, kContentH - 28, kW, 28)];
+    hdrBar.wantsLayer = YES;
+    hdrBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0].CGColor;
+    hdrBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [page addSubview:hdrBar];
 
     CGFloat cx = kW / 2.0;
 
-    // "Congratulations!" text (near top)
+    // "Congratulations!" text — shifted down to sit below the dark header
     _congrats = [NSTextField wrappingLabelWithString:
                  @"Congratulations! Your new\ngamebox is ready to play."];
     _congrats.font      = [NSFont systemFontOfSize:18 weight:NSFontWeightSemibold];
     _congrats.textColor = kPrimary;
     _congrats.alignment = NSTextAlignmentCenter;
-    _congrats.frame     = NSMakeRect(20, kContentH - 68, kW - 40, 58);
+    _congrats.frame     = NSMakeRect(20, kContentH - 86, kW - 40, 58);
     [page addSubview:_congrats];
 
     // Cover-art well (110×110, centered)
     CGFloat artSide = 110.0;
     CGFloat artX    = cx - artSide / 2.0;
-    CGFloat artY    = kContentH - 68 - 12 - artSide;  // 12px gap below congrats
+    CGFloat artY    = kContentH - 86 - 12 - artSide;  // 12px gap below congrats
     _artWell = [[VICEImportArtWell alloc] initWithFrame:NSMakeRect(artX, artY, artSide, artSide)];
     __weak __typeof__(self) weak = self;
     _artWell.imageDropped = ^(NSImage *img) { [weak _saveArtImage:img]; };
@@ -486,10 +505,11 @@ static NSString *gameNameFromFilename(NSString *filename) {
     sep.boxType = NSBoxSeparator;
     [content addSubview:sep];
 
-    // Bottom bar background
+    // Bottom bar — dark brown; force dark appearance so buttons render light-on-dark
     NSView *bar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kW, kBarH)];
     bar.wantsLayer = YES;
     bar.layer.backgroundColor = kBarBG.CGColor;
+    bar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [content addSubview:bar];
 
     CGFloat bY = (kBarH - 22) / 2.0;
@@ -564,7 +584,6 @@ static NSString *gameNameFromFilename(NSString *filename) {
     box.gameIdentifier = [[NSUUID UUID] UUIDString];
 
     NSMutableArray<NSDictionary *> *launchers = [NSMutableArray array];
-    BOOL firstDisk = YES;
 
     for (NSURL *srcOriginal in urls) {
         NSURL   *src = srcOriginal;
@@ -599,14 +618,21 @@ static NSString *gameNameFromFilename(NSString *filename) {
                     toURL:[subdirURL URLByAppendingPathComponent:src.lastPathComponent]
                     error:nil];
 
-        if ([subdir isEqualToString:VICEGameboxDisksFolderName] && firstDisk) {
+        if ([subdir isEqualToString:VICEGameboxDisksFolderName]) {
+            // Count already-added disk launchers to determine this disk's ordinal.
+            NSUInteger diskOrdinal = 0;
+            for (NSDictionary *l in launchers) {
+                if (l[VICELauncherDiskRelativePathKey]) diskOrdinal++;
+            }
+            BOOL isDefault = (diskOrdinal == 0);
+            NSString *launcherTitle = isDefault ? destName
+                : [NSString stringWithFormat:@"%@ (Disk %lu)", destName, (unsigned long)(diskOrdinal + 1)];
             [launchers addObject:@{
-                VICELauncherTitleKey:            destName,
+                VICELauncherTitleKey:            launcherTitle,
                 VICELauncherDiskRelativePathKey: [subdir stringByAppendingPathComponent:
                                                   src.lastPathComponent],
-                VICELauncherIsDefaultKey:        @YES
+                VICELauncherIsDefaultKey:        @(isDefault)
             }];
-            firstDisk = NO;
         } else if ([subdir isEqualToString:VICEGameboxCartridgesFolderName] && launchers.count == 0) {
             // First cartridge becomes the default launcher when there are no disks.
             [launchers addObject:@{

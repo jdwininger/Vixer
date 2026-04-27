@@ -31,17 +31,32 @@ NS_ASSUME_NONNULL_BEGIN
 // -------------------------------------------------------------------------
 // Joystick port assignment
 
-/** Which joystick port a connected GCController controls. Default: port 1. */
+/** Which joystick port a connected GCController controls. Default: port 2. */
 @property (nonatomic) VICEJoystickPort gamepadJoystickPort;
 
 // -------------------------------------------------------------------------
 // Mouse-as-joystick
 
-/** When YES, relative mouse movement drives the joystick in joystickMousePort. */
+/** When YES, relative mouse movement drives the joystick in mouseJoystickPort. */
 @property (nonatomic, getter=isMouseJoystickEnabled) BOOL mouseJoystickEnabled;
 
 /** The port that mouse movement drives when mouseJoystickEnabled is YES.  Default: port 2. */
 @property (nonatomic) VICEJoystickPort mouseJoystickPort;
+
+// -------------------------------------------------------------------------
+// Auto-fire
+
+/**
+ * When YES, holding the fire button (A / X) causes fire to pulse automatically
+ * at autoFireRate rather than staying continuously on.
+ */
+@property (nonatomic, getter=isAutoFireEnabled) BOOL autoFireEnabled;
+
+/**
+ * Auto-fire pulse rate in activations per second. Default: 8.
+ * Effective values: 4 (slow), 8 (normal), 15 (fast).
+ */
+@property (nonatomic) NSUInteger autoFireRate;
 
 @end
 

@@ -22,6 +22,7 @@
 #import "VICEInputController.h"
 #import "VICEWindowController.h"
 #import "VICEEmulator.h"
+#import "VICEMetalView.h"
 #import <GameController/GameController.h>
 
 // ---------------------------------------------------------------------------
@@ -33,11 +34,19 @@ static NSString * const kPrefsTrueDrive    = @"VICEPrefsTrueDriveEmulation";
 static NSString * const kPrefsWarpStartup  = @"VICEPrefsWarpOnStartup";
 
 // ---------------------------------------------------------------------------
+// CPU speed slider discrete stops (index 0-4 maps to these percentages)
+// ---------------------------------------------------------------------------
+static const NSInteger kSpeedStops[]     = {10, 50, 100, 200, 500};
+static const NSUInteger kSpeedStopCount  = 5;
+static const NSUInteger kSpeedDefaultIdx = 2;  // 100%
+
+// ---------------------------------------------------------------------------
 // Dimensions
 // ---------------------------------------------------------------------------
 static const CGFloat kPanelWidth      = 316.0;
 static const CGFloat kTabBarHeight    =  76.0;
-static const CGFloat kContentHeight   = 430.0;   // tall enough for full chip settings
+static const CGFloat kContentHeight   = 430.0;   // viewport height (all panes except CPU)
+static const CGFloat kCPUPaneContentH = 660.0;   // CPU pane content scrolls; taller than viewport
 static const CGFloat kPad             =  16.0;
 
 // ---------------------------------------------------------------------------
@@ -48,6 +57,7 @@ typedef NS_ENUM(NSInteger, VICEInspectorTab) {
     VICEInspectorTabCPU      = 1,
     VICEInspectorTabJoystick = 2,
     VICEInspectorTabDrives   = 3,
+    VICEInspectorTabVideo    = 4,
 };
 
 // ---------------------------------------------------------------------------
@@ -153,23 +163,41 @@ typedef NS_ENUM(NSInteger, VICEInspectorTab) {
 // Other
 @property (nonatomic, strong) NSButton         *trueDriveCheckbox;
 @property (nonatomic, strong) NSButton         *warpCheckbox;
+// Audio / REU extras (in scrolling CPU pane)
+@property (nonatomic, strong) NSButton         *sidFilterCheckbox;
+@property (nonatomic, strong) NSPopUpButton    *sidSamplingPopup;
+@property (nonatomic, strong) NSButton         *reuCheckbox;
+@property (nonatomic, strong) NSPopUpButton    *reuSizePopup;
 
 // --- Joystick pane controls ---
 @property (nonatomic, strong) NSPopUpButton    *gamepadPortPopup;
 @property (nonatomic, strong) NSTextField      *gamepadStatusLabel;
 @property (nonatomic, strong) NSTableView      *gamepadTable;
+@property (nonatomic, strong) NSButton         *mouseJoystickCheckbox;
+@property (nonatomic, strong) NSPopUpButton    *mousePortPopup;
+@property (nonatomic, strong) NSButton         *autoFireCheckbox;
+@property (nonatomic, strong) NSPopUpButton    *autoFireSpeedPopup;
 // --- Joystick test indicators ---
 @property (nonatomic, strong) NSTextField      *testCellUp;
 @property (nonatomic, strong) NSTextField      *testCellDown;
 @property (nonatomic, strong) NSTextField      *testCellLeft;
 @property (nonatomic, strong) NSTextField      *testCellRight;
-@property (nonatomic, strong) NSTextField      *testCellA;   // A = fire
-@property (nonatomic, strong) NSTextField      *testCellB;   // B = joystick up
+@property (nonatomic, strong) NSTextField      *testCellA;       // A = fire
+@property (nonatomic, strong) NSTextField      *testCellB;       // B = joystick up
+@property (nonatomic, strong) NSTextField      *testCellX;       // X button
+@property (nonatomic, strong) NSTextField      *testCellY;       // Y = space bar
+@property (nonatomic, strong) NSTextField      *testCellMenu;    // Start/Menu = Run/Stop
+@property (nonatomic, strong) NSTextField      *testCellOptions; // Select/Options = Return
 
 // --- Drives pane controls ---
 @property (nonatomic, strong) NSTableView      *drivesTable;
 @property (nonatomic, strong) NSButton         *removeDriveButton;
 @property (nonatomic, strong) NSMutableArray<VICEDriveRow *> *driveRows;
+
+// --- Video pane controls ---
+@property (nonatomic, strong) NSView           *videoPane;
+@property (nonatomic, strong) NSPopUpButton    *renderingStylePopup;
+@property (nonatomic, strong) NSPopUpButton    *borderModePopup;
 
 @end
 
@@ -240,9 +268,8 @@ static VICEInspectorController *_sharedInstance;
     panel.hidesOnDeactivate = NO;
     panel.minSize = contentRect.size;
     panel.maxSize = contentRect.size;
-    // Dark blue appearance matching the import wizard palette
-    panel.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
-    panel.backgroundColor = [NSColor colorWithSRGBRed:0.264 green:0.229 blue:0.204 alpha:1.0];
+    panel.appearance      = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    panel.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0];
 
     self = [super initWithWindow:panel];
     if (!self) return nil;
@@ -261,12 +288,13 @@ static VICEInspectorController *_sharedInstance;
     NSView *root = self.window.contentView;
     CGFloat totalHeight = NSHeight(root.bounds);
 
-    // --- Tab bar background ---
+    // --- Tab bar background --- dark brown, with local dark appearance so controls render light
     CGFloat tabY = totalHeight - kTabBarHeight;
     NSView *tabBar = [[NSView alloc] initWithFrame:NSMakeRect(0, tabY, kPanelWidth, kTabBarHeight)];
     tabBar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
     tabBar.wantsLayer = YES;
-    tabBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.314 green:0.204 blue:0.118 alpha:1.0].CGColor;
+    tabBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0].CGColor;
+    tabBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [root addSubview:tabBar];
 
     // --- Separator ---
@@ -280,15 +308,16 @@ static VICEInspectorController *_sharedInstance;
     _contentContainer = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, kContentHeight)];
     _contentContainer.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     _contentContainer.wantsLayer = YES;
-    _contentContainer.layer.backgroundColor = [NSColor colorWithSRGBRed:0.330 green:0.287 blue:0.257 alpha:1.0].CGColor;
+    _contentContainer.layer.backgroundColor = [NSColor colorWithSRGBRed:0.240 green:0.190 blue:0.140 alpha:1.0].CGColor;
     [root addSubview:_contentContainer];
 
     // --- Tab cells (custom views so icon size is not overridden by button bezel) ---
-    NSArray *titles  = @[@"Gamebox", @"CPU", @"Joystick", @"Drives"];
+    NSArray *titles  = @[@"Gamebox", @"CPU", @"Input", @"Drives", @"Video"];
     NSArray *symbols = @[@"square.stack.3d.up.fill",
                          @"cpu",
                          @"gamecontroller.fill",
-                         @"externaldrive.fill"];
+                         @"externaldrive.fill",
+                         @"display"];
 
     const CGFloat iconPt  = 26.0;  // SF symbol point size
     const CGFloat iconH   = 30.0;  // rendered height
@@ -315,13 +344,13 @@ static VICEInspectorController *_sharedInstance;
             initWithFrame:NSMakeRect((btnW - iconH) / 2.0, iconBaseY, iconH, iconH)];
         imgView.image = [rawImg imageWithSymbolConfiguration:cfg];
         imgView.imageScaling = NSImageScaleProportionallyUpOrDown;
-        imgView.contentTintColor = [NSColor colorWithWhite:0.55 alpha:1.0];
+        imgView.contentTintColor = [NSColor colorWithSRGBRed:0.620 green:0.535 blue:0.410 alpha:1.0];
         [cell addSubview:imgView];
         [iconViews addObject:imgView];
 
         NSTextField *lbl = [NSTextField labelWithString:titles[i]];
         lbl.font      = [NSFont systemFontOfSize:10.0 weight:NSFontWeightMedium];
-        lbl.textColor = [NSColor colorWithWhite:0.55 alpha:1.0];
+        lbl.textColor = [NSColor colorWithSRGBRed:0.620 green:0.535 blue:0.410 alpha:1.0];
         lbl.alignment = NSTextAlignmentCenter;
         lbl.frame     = NSMakeRect(0, labelBaseY, btnW, labelH);
         [cell addSubview:lbl];
@@ -343,6 +372,7 @@ static VICEInspectorController *_sharedInstance;
     _cpuPane      = [self _buildCPUPane];
     _joystickPane = [self _buildJoystickPane];
     _drivesPane   = [self _buildDrivesPane];
+    _videoPane    = [self _buildVideoPane];
 
     // Select first tab
     [self _selectTab:VICEInspectorTabGamebox];
@@ -364,8 +394,8 @@ static VICEInspectorController *_sharedInstance;
     _selectedTab = tab;
 
     // Update tab cell tint colours
-    NSColor *activeColor   = [NSColor controlAccentColor];
-    NSColor *inactiveColor = [NSColor colorWithWhite:0.55 alpha:1.0];
+    NSColor *activeColor   = [NSColor colorWithSRGBRed:0.920 green:0.870 blue:0.790 alpha:1.0];
+    NSColor *inactiveColor = [NSColor colorWithSRGBRed:0.620 green:0.535 blue:0.410 alpha:1.0];
     for (NSInteger i = 0; i < (NSInteger)_tabCells.count; i++) {
         BOOL sel = (i == (NSInteger)tab);
         _tabIconViews[i].contentTintColor  = sel ? activeColor : inactiveColor;
@@ -373,7 +403,7 @@ static VICEInspectorController *_sharedInstance;
     }
 
     // Swap pane
-    NSArray *panes = @[_gameboxPane, _cpuPane, _joystickPane, _drivesPane];
+    NSArray *panes = @[_gameboxPane, _cpuPane, _joystickPane, _drivesPane, _videoPane];
     for (NSView *pane in _contentContainer.subviews) {
         [pane removeFromSuperview];
     }
@@ -382,9 +412,18 @@ static VICEInspectorController *_sharedInstance;
     active.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
     [_contentContainer addSubview:active];
 
+    // CPU pane is a scrollview — scroll to top (highest y = first controls)
+    if (tab == VICEInspectorTabCPU && [active isKindOfClass:[NSScrollView class]]) {
+        NSScrollView *sv = (NSScrollView *)active;
+        NSClipView *clip = sv.contentView;
+        CGFloat topY = NSHeight(sv.documentView.frame) - NSHeight(clip.bounds);
+        [clip scrollToPoint:NSMakePoint(0, MAX(topY, 0))];
+        [sv reflectScrolledClipView:clip];
+    }
+
     // Update window title
     NSArray *titles = @[@"Gamebox Inspector", @"CPU Inspector",
-                        @"Joystick Inspector", @"Drives Inspector"];
+                        @"Input Inspector", @"Drives Inspector", @"Video Inspector"];
     self.window.title = titles[tab];
 }
 
@@ -470,9 +509,10 @@ static VICEInspectorController *_sharedInstance;
 // ---------------------------------------------------------------------------
 
 - (NSView *)_buildCPUPane {
-    NSView *pane = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, kContentHeight)];
+    // Content view is taller than the viewport; wrapped in a scrollview below.
+    NSView *pane = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, kCPUPaneContentH)];
 
-    CGFloat y = kContentHeight - kPad;
+    CGFloat y = kCPUPaneContentH - kPad;
     CGFloat innerW = kPanelWidth - kPad * 2;
     CGFloat labelW = 100.0;
     CGFloat popupX = kPad + labelW + 8.0;
@@ -495,10 +535,11 @@ static VICEInspectorController *_sharedInstance;
 
     y -= 24;
     _cpuSpeedSlider = [[NSSlider alloc] initWithFrame:NSMakeRect(kPad, y, innerW, 20)];
-    _cpuSpeedSlider.minValue     = 10;
-    _cpuSpeedSlider.maxValue     = 500;
-    _cpuSpeedSlider.integerValue = 100;
-    _cpuSpeedSlider.numberOfTickMarks = 5;  // 10 / 50 / 100 / 200 / 500 (visual only)
+    _cpuSpeedSlider.minValue              = 0;
+    _cpuSpeedSlider.maxValue              = (double)(kSpeedStopCount - 1);
+    _cpuSpeedSlider.numberOfTickMarks     = (NSInteger)kSpeedStopCount;
+    _cpuSpeedSlider.allowsTickMarkValuesOnly = YES;
+    _cpuSpeedSlider.integerValue          = (NSInteger)kSpeedDefaultIdx;
     _cpuSpeedSlider.target = self;
     _cpuSpeedSlider.action = @selector(_cpuSpeedChanged:);
     [pane addSubview:_cpuSpeedSlider];
@@ -619,10 +660,77 @@ static VICEInspectorController *_sharedInstance;
     _warpCheckbox.frame = NSMakeRect(kPad, y, innerW, 18);
     [pane addSubview:_warpCheckbox];
 
+    // ── AUDIO section ──────────────────────────────────────────────────────
+    y -= 24;
+    [pane addSubview:[self _separator:y]];
+    y -= 4;
+    NSTextField *audioHeader = [NSTextField labelWithString:@"AUDIO"];
+    audioHeader.font      = [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightSemibold];
+    audioHeader.textColor = [NSColor colorWithWhite:0.45 alpha:1.0];
+    audioHeader.frame     = NSMakeRect(kPad, y, innerW, 13);
+    [pane addSubview:audioHeader];
+    y -= 22;
+
+    _sidFilterCheckbox = [NSButton checkboxWithTitle:@"SID chip filter"
+                                              target:self
+                                              action:@selector(_sidFilterChanged:)];
+    _sidFilterCheckbox.font  = [NSFont systemFontOfSize:12.0];
+    _sidFilterCheckbox.frame = NSMakeRect(kPad, y, innerW, 18);
+    [pane addSubview:_sidFilterCheckbox];
+    y -= 30;
+
+    [pane addSubview:[self _sectionLabel:@"Sampling:" atY:y]];
+    _sidSamplingPopup = [self _popupAtX:popupX y:y-2 width:popupW];
+    [_sidSamplingPopup addItemWithTitle:@"Fast"];
+    [_sidSamplingPopup addItemWithTitle:@"Interpolating"];
+    [_sidSamplingPopup addItemWithTitle:@"Resampling"];
+    [_sidSamplingPopup setTarget:self];
+    [_sidSamplingPopup setAction:@selector(_sidSamplingChanged:)];
+    [pane addSubview:_sidSamplingPopup];
+    y -= 38;
+
+    // ── MEMORY section ─────────────────────────────────────────────────────
+    y -= 12;
+    [pane addSubview:[self _separator:y]];
+    y -= 4;
+    NSTextField *memHeader = [NSTextField labelWithString:@"MEMORY"];
+    memHeader.font      = [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightSemibold];
+    memHeader.textColor = [NSColor colorWithWhite:0.45 alpha:1.0];
+    memHeader.frame     = NSMakeRect(kPad, y, innerW, 13);
+    [pane addSubview:memHeader];
+    y -= 22;
+
+    _reuCheckbox = [NSButton checkboxWithTitle:@"RAM Expansion Unit"
+                                        target:self
+                                        action:@selector(_reuChanged:)];
+    _reuCheckbox.font  = [NSFont systemFontOfSize:12.0];
+    _reuCheckbox.frame = NSMakeRect(kPad, y, 152, 18);
+    [pane addSubview:_reuCheckbox];
+
+    CGFloat reuPopupX = kPad + 156;
+    CGFloat reuPopupW = kPanelWidth - reuPopupX - kPad;
+    _reuSizePopup = [self _popupAtX:reuPopupX y:y-2 width:reuPopupW];
+    for (NSString *s in @[@"128 KB", @"256 KB", @"512 KB", @"1 MB",
+                           @"2 MB", @"4 MB", @"8 MB", @"16 MB"])
+        [_reuSizePopup addItemWithTitle:s];
+    [_reuSizePopup selectItemAtIndex:2];  // 512 KB default
+    [_reuSizePopup setTarget:self];
+    [_reuSizePopup setAction:@selector(_reuSizeChanged:)];
+    _reuSizePopup.enabled = NO;
+    [pane addSubview:_reuSizePopup];
+
     // Initial enabled state for collapsed SID rows
     [self _updateSIDControlStates];
 
-    return pane;
+    // Wrap in a scroll view so all controls are accessible
+    NSScrollView *sv = [[NSScrollView alloc]
+        initWithFrame:NSMakeRect(0, 0, kPanelWidth, kContentHeight)];
+    sv.documentView = pane;
+    sv.hasVerticalScroller = YES;
+    sv.autohidesScrollers  = YES;
+    sv.drawsBackground     = NO;
+    sv.borderType          = NSNoBorder;
+    return sv;
 }
 
 // Helpers for repeated UI patterns
@@ -706,9 +814,8 @@ static VICEInspectorController *_sharedInstance;
     [pane addSubview:header1];
     y -= 4;
 
-    // Table that lists connected GCControllers.
-    // Wrapped in a scroll view so it handles 0..N controllers cleanly.
-    CGFloat tableH = 120.0;
+    // Compact controller table (80 px) — keeps the rest of the pane roomy.
+    CGFloat tableH = 80.0;
     y -= tableH;
     NSScrollView *scroll = [[NSScrollView alloc] initWithFrame:
         NSMakeRect(0, y, kPanelWidth, tableH)];
@@ -734,20 +841,20 @@ static VICEInspectorController *_sharedInstance;
 
     scroll.documentView = _gamepadTable;
     [pane addSubview:scroll];
-    y -= kPad;
+    y -= 8;
 
-    // "No controllers" placeholder shown when table is empty
+    // "No controllers" placeholder
     _gamepadStatusLabel = [NSTextField wrappingLabelWithString:
         @"No game controllers detected. Connect a controller to your Mac."];
     _gamepadStatusLabel.alignment = NSTextAlignmentCenter;
     _gamepadStatusLabel.textColor = [NSColor colorWithWhite:0.5 alpha:1.0];
     _gamepadStatusLabel.font      = [NSFont systemFontOfSize:12.0];
-    _gamepadStatusLabel.frame     = NSMakeRect(kPad, y - 30, kPanelWidth - kPad * 2, 44);
-    _gamepadStatusLabel.hidden    = YES;   // shown/hidden by _refreshJoystickPane
+    _gamepadStatusLabel.frame     = NSMakeRect(kPad, y - 22, kPanelWidth - kPad * 2, 44);
+    _gamepadStatusLabel.hidden    = YES;
     [pane addSubview:_gamepadStatusLabel];
 
-    // --- Section header: Port assignment ---
-    y -= 36;
+    // --- Section: Joystick port assignment ---
+    y -= 28;
     NSTextField *header2 = [NSTextField labelWithString:@"JOYSTICK PORT ASSIGNMENT"];
     header2.font      = [NSFont boldSystemFontOfSize:10.0];
     header2.textColor = [NSColor colorWithWhite:0.5 alpha:1.0];
@@ -766,47 +873,128 @@ static VICEInspectorController *_sharedInstance;
             pullsDown:NO];
     [_gamepadPortPopup addItemWithTitle:@"Joystick Port 1"];
     [_gamepadPortPopup addItemWithTitle:@"Joystick Port 2"];
-    [_gamepadPortPopup selectItemAtIndex:1];  // Port 2 default (most games use port 2)
+    [_gamepadPortPopup selectItemAtIndex:1];
     [_gamepadPortPopup setTarget:self];
     [_gamepadPortPopup setAction:@selector(_gamepadPortChanged:)];
     [pane addSubview:_gamepadPortPopup];
-    y -= 30;
+    y -= 24;
 
     NSTextField *kbLabel = [NSTextField labelWithString:@"Keyboard arrows always route to the C64."];
     kbLabel.font      = [NSFont systemFontOfSize:11.0];
     kbLabel.textColor = [NSColor colorWithWhite:0.45 alpha:1.0];
     kbLabel.frame     = NSMakeRect(kPad, y - 2, kPanelWidth - kPad * 2, 16);
     [pane addSubview:kbLabel];
+    y -= 22;
+
+    // --- Section: Mouse as joystick ---
+    NSTextField *header3 = [NSTextField labelWithString:@"MOUSE AS JOYSTICK"];
+    header3.font      = [NSFont boldSystemFontOfSize:10.0];
+    header3.textColor = [NSColor colorWithWhite:0.5 alpha:1.0];
+    header3.frame     = NSMakeRect(kPad, y, kPanelWidth - kPad * 2, 14);
+    [pane addSubview:header3];
+    y -= 24;
+
+    _mouseJoystickCheckbox = [NSButton checkboxWithTitle:@"Use mouse as joystick"
+                                                  target:self
+                                                  action:@selector(_mouseJoystickChanged:)];
+    _mouseJoystickCheckbox.font  = [NSFont systemFontOfSize:11.0];
+    _mouseJoystickCheckbox.frame = NSMakeRect(kPad, y - 2, 168, 18);
+    [pane addSubview:_mouseJoystickCheckbox];
+
+    _mousePortPopup = [[NSPopUpButton alloc]
+        initWithFrame:NSMakeRect(kPad + 174, y - 4, 100, 22)
+            pullsDown:NO];
+    [_mousePortPopup addItemWithTitle:@"Port 1"];
+    [_mousePortPopup addItemWithTitle:@"Port 2"];
+    [_mousePortPopup selectItemAtIndex:1];
+    [_mousePortPopup setTarget:self];
+    [_mousePortPopup setAction:@selector(_mousePortChanged:)];
+    _mousePortPopup.enabled = NO;
+    [pane addSubview:_mousePortPopup];
+    y -= 22;
+
+    // --- Section: Auto-fire ---
+    NSTextField *header4 = [NSTextField labelWithString:@"AUTO-FIRE"];
+    header4.font      = [NSFont boldSystemFontOfSize:10.0];
+    header4.textColor = [NSColor colorWithWhite:0.5 alpha:1.0];
+    header4.frame     = NSMakeRect(kPad, y, kPanelWidth - kPad * 2, 14);
+    [pane addSubview:header4];
+    y -= 24;
+
+    _autoFireCheckbox = [NSButton checkboxWithTitle:@"Auto-fire (hold A/X to fire)"
+                                             target:self
+                                             action:@selector(_autoFireChanged:)];
+    _autoFireCheckbox.font  = [NSFont systemFontOfSize:11.0];
+    _autoFireCheckbox.frame = NSMakeRect(kPad, y - 2, 184, 18);
+    [pane addSubview:_autoFireCheckbox];
+
+    _autoFireSpeedPopup = [[NSPopUpButton alloc]
+        initWithFrame:NSMakeRect(kPad + 190, y - 4, 86, 22)
+            pullsDown:NO];
+    [_autoFireSpeedPopup addItemWithTitle:@"Slow"];
+    [_autoFireSpeedPopup addItemWithTitle:@"Normal"];
+    [_autoFireSpeedPopup addItemWithTitle:@"Fast"];
+    [_autoFireSpeedPopup selectItemAtIndex:1];
+    [_autoFireSpeedPopup setTarget:self];
+    [_autoFireSpeedPopup setAction:@selector(_autoFireSpeedChanged:)];
+    _autoFireSpeedPopup.enabled = NO;
+    [pane addSubview:_autoFireSpeedPopup];
+    y -= 26;
 
     // ---- Section header: Gamepad test ----
-    y -= 28;
     NSTextField *testHeader = [NSTextField labelWithString:@"GAMEPAD TEST"];
     testHeader.font      = [NSFont boldSystemFontOfSize:10.0];
     testHeader.textColor = [NSColor colorWithWhite:0.5 alpha:1.0];
     testHeader.frame     = NSMakeRect(kPad, y, kPanelWidth - kPad * 2, 14);
     [pane addSubview:testHeader];
 
-    // D-pad cross + A/B button indicators. Light up green when input is detected.
-    const CGFloat cs = 22.0;              // cell size
-    const CGFloat gs = 3.0;              // gap between cells
-    const CGFloat cL = kPad;             // left col  x (16)
-    const CGFloat cC = kPad + cs + gs;   // centre col x (41)
-    const CGFloat cR = kPad + 2.0*(cs + gs); // right col x (66)
-    const CGFloat bX = cR + cs + 14.0;  // button col x (102)
-    CGFloat rowTop = y - 8.0 - cs;      // Up / B row   y
-    CGFloat rowMid = rowTop - gs - cs;  // L/C/R / A row y
-    CGFloat rowBot = rowMid - gs - cs;  // Down row      y
+    // Gamepad-style test grid, centred across the panel:
+    //   [D-pad cross]   [▶ ≡]   [ABXY cross]
+    const CGFloat cs  = 22.0;                          // face-button cell size
+    const CGFloat gs  =  3.0;                          // gap between cells
+    const CGFloat ss  = 20.0;                          // start/select button size
+    const CGFloat mg  = 14.0;                          // margin between groups
 
-    _testCellUp    = [self _makeTestIndicator:@"\u2191" inPane:pane atX:cC y:rowTop size:cs];
-    _testCellLeft  = [self _makeTestIndicator:@"\u2190" inPane:pane atX:cL y:rowMid size:cs];
-    NSTextField *dot = [self _makeTestIndicator:@"\u00b7" inPane:pane atX:cC y:rowMid size:cs];
-    dot.layer.backgroundColor = [NSColor colorWithWhite:0.08 alpha:1.0].CGColor;
-    _testCellRight = [self _makeTestIndicator:@"\u2192" inPane:pane atX:cR y:rowMid size:cs];
-    _testCellDown  = [self _makeTestIndicator:@"\u2193" inPane:pane atX:cC y:rowBot size:cs];
-    _testCellB     = [self _makeTestIndicator:@"B" inPane:pane atX:bX y:rowTop size:cs];
-    _testCellA     = [self _makeTestIndicator:@"A" inPane:pane atX:bX y:rowMid size:cs];
+    const CGFloat dpadW = 3.0*cs + 2.0*gs;             // 72 pt
+    const CGFloat ssW   = 2.0*ss + gs;                 // 43 pt
+    const CGFloat abxyW = dpadW;                       // 72 pt
+    CGFloat totalW = dpadW + mg + ssW + mg + abxyW;
+    CGFloat startX = kPad + floor((kPanelWidth - kPad*2.0 - totalW) / 2.0);
 
-    NSTextField *legend = [NSTextField labelWithString:@"B = jump up     A = fire"];
+    // Group left-edge X positions
+    CGFloat dL  = startX;
+    CGFloat ssL = dL  + dpadW + mg;
+    CGFloat abL = ssL + ssW   + mg;
+
+    // Three rows
+    CGFloat rowTop = y - 8.0 - cs;
+    CGFloat rowMid = rowTop - gs - cs;
+    CGFloat rowBot = rowMid - gs - cs;
+
+    // --- D-pad cross ---
+    CGFloat dpCL = dL,  dpCC = dL + cs + gs,  dpCR = dL + 2.0*(cs + gs);
+    _testCellUp    = [self _makeTestIndicator:@"\u2191" inPane:pane atX:dpCC y:rowTop size:cs];
+    _testCellLeft  = [self _makeTestIndicator:@"\u2190" inPane:pane atX:dpCL y:rowMid size:cs];
+    NSTextField *dpDot = [self _makeTestIndicator:@"\u00b7" inPane:pane atX:dpCC y:rowMid size:cs];
+    dpDot.layer.backgroundColor = [NSColor colorWithWhite:0.08 alpha:1.0].CGColor;
+    _testCellRight = [self _makeTestIndicator:@"\u2192" inPane:pane atX:dpCR y:rowMid size:cs];
+    _testCellDown  = [self _makeTestIndicator:@"\u2193" inPane:pane atX:dpCC y:rowBot size:cs];
+
+    // --- Start / Select (Menu / Options) — centred vertically in the row block ---
+    CGFloat ssY = rowMid + floor((cs - ss) / 2.0);
+    _testCellMenu    = [self _makeTestIndicator:@"\u25b6" inPane:pane atX:ssL        y:ssY size:ss];
+    _testCellOptions = [self _makeTestIndicator:@"\u2261"  inPane:pane atX:ssL+ss+gs  y:ssY size:ss];
+
+    // --- ABXY cross (Y=top, X=left, B=right, A=bottom) ---
+    CGFloat abCL = abL,  abCC = abL + cs + gs,  abCR = abL + 2.0*(cs + gs);
+    _testCellY = [self _makeTestIndicator:@"Y" inPane:pane atX:abCC y:rowTop size:cs];
+    _testCellX = [self _makeTestIndicator:@"X" inPane:pane atX:abCL y:rowMid size:cs];
+    NSTextField *abDot = [self _makeTestIndicator:@"\u00b7" inPane:pane atX:abCC y:rowMid size:cs];
+    abDot.layer.backgroundColor = [NSColor colorWithWhite:0.08 alpha:1.0].CGColor;
+    _testCellB = [self _makeTestIndicator:@"B" inPane:pane atX:abCR y:rowMid size:cs];
+    _testCellA = [self _makeTestIndicator:@"A" inPane:pane atX:abCC y:rowBot size:cs];
+
+    NSTextField *legend = [NSTextField labelWithString:@"A=fire  B=\u2191  Y=space  \u25b6=run/stop  \u2261=return"];
     legend.font      = [NSFont systemFontOfSize:10.0];
     legend.textColor = [NSColor colorWithWhite:0.38 alpha:1.0];
     legend.frame     = NSMakeRect(kPad, rowBot - 14.0, kPanelWidth - kPad * 2, 13);
@@ -874,10 +1062,11 @@ static VICEInspectorController *_sharedInstance;
     scroll.documentView = _drivesTable;
     [pane addSubview:scroll];
 
-    // Bottom bar: + – buttons
+    // Bottom bar: + – buttons  — dark brown; force dark appearance so buttons render light
     NSView *bottomBar = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, 36)];
     bottomBar.wantsLayer = YES;
-    bottomBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.314 green:0.204 blue:0.118 alpha:1.0].CGColor;
+    bottomBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0].CGColor;
+    bottomBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     [pane addSubview:bottomBar];
 
     NSButton *addBtn = [NSButton buttonWithTitle:@"+" target:self action:@selector(_addDrive:)];
@@ -910,6 +1099,111 @@ static VICEInspectorController *_sharedInstance;
 }
 
 // ---------------------------------------------------------------------------
+// Video pane  (rendering style, border mode, screenshot)
+// ---------------------------------------------------------------------------
+
+- (NSView *)_buildVideoPane {
+    NSView *pane = [[NSView alloc] initWithFrame:NSMakeRect(0, 0, kPanelWidth, kContentHeight)];
+
+    CGFloat y = kContentHeight - kPad;
+    CGFloat innerW = kPanelWidth - kPad * 2;
+    CGFloat labelW = 100.0;
+    CGFloat popupX = kPad + labelW + 8.0;
+    CGFloat popupW = kPanelWidth - popupX - kPad;
+
+    // ── DISPLAY section ────────────────────────────────────────────────────
+    y -= 4;
+    NSTextField *displayHeader = [NSTextField labelWithString:@"DISPLAY"];
+    displayHeader.font      = [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightSemibold];
+    displayHeader.textColor = [NSColor colorWithWhite:0.45 alpha:1.0];
+    displayHeader.frame     = NSMakeRect(kPad, y, innerW, 13);
+    [pane addSubview:displayHeader];
+    y -= 22;
+
+    // Rendering style
+    [pane addSubview:[self _sectionLabel:@"Rendering:" atY:y]];
+    _renderingStylePopup = [self _popupAtX:popupX y:y-2 width:popupW];
+    [_renderingStylePopup addItemWithTitle:@"Normal (sharp pixels)"];
+    [_renderingStylePopup addItemWithTitle:@"Smooth (bilinear)"];
+    [_renderingStylePopup addItemWithTitle:@"CRT (scanlines)"];
+    [_renderingStylePopup setTarget:self];
+    [_renderingStylePopup setAction:@selector(_renderingStyleChanged:)];
+    [pane addSubview:_renderingStylePopup];
+    y -= 38;
+
+    // Border mode
+    [pane addSubview:[self _sectionLabel:@"Border:" atY:y]];
+    _borderModePopup = [self _popupAtX:popupX y:y-2 width:popupW];
+    [_borderModePopup addItemWithTitle:@"Normal"];
+    [_borderModePopup addItemWithTitle:@"Full"];
+    [_borderModePopup addItemWithTitle:@"No border"];
+    [_borderModePopup setTarget:self];
+    [_borderModePopup setAction:@selector(_borderModeChanged:)];
+    [pane addSubview:_borderModePopup];
+    y -= 38;
+
+    // ── SCREENSHOT section ─────────────────────────────────────────────────
+    y -= 14;
+    [pane addSubview:[self _separator:y]];
+    y -= 4;
+    NSTextField *ssHeader = [NSTextField labelWithString:@"SCREENSHOT"];
+    ssHeader.font      = [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightSemibold];
+    ssHeader.textColor = [NSColor colorWithWhite:0.45 alpha:1.0];
+    ssHeader.frame     = NSMakeRect(kPad, y, innerW, 13);
+    [pane addSubview:ssHeader];
+    y -= 22;
+
+    NSTextField *ssHint = [NSTextField wrappingLabelWithString:
+        @"Saves a pixel-perfect PNG of the current C64 frame."];
+    ssHint.font      = [NSFont systemFontOfSize:11.0];
+    ssHint.textColor = [NSColor colorWithWhite:0.5 alpha:1.0];
+    ssHint.frame     = NSMakeRect(kPad, y - 26, innerW, 24);
+    [pane addSubview:ssHint];
+    y -= 34;
+
+    NSButton *ssBtn = [NSButton buttonWithTitle:@"Save Screenshot\u2026"
+                                         target:self
+                                         action:@selector(_screenshotButtonClicked:)];
+    ssBtn.bezelStyle = NSBezelStyleRounded;
+    ssBtn.frame      = NSMakeRect(kPad, y - 28, innerW, 28);
+    [pane addSubview:ssBtn];
+
+    return pane;
+}
+
+// ---------------------------------------------------------------------------
+// Gamebox-aware setting helpers
+// ---------------------------------------------------------------------------
+
+/** Read a per-gamebox integer setting, falling back to a global NSUserDefaults key. */
+- (NSInteger)_intSettingForKey:(NSString *)gameboxKey
+                      globalKey:(nullable NSString *)globalKey
+                   defaultValue:(NSInteger)def
+{
+    id val = [_representedSession gameSettingForKey:gameboxKey];
+    if (val) return [val integerValue];
+    if (globalKey) {
+        id global = [[NSUserDefaults standardUserDefaults] objectForKey:globalKey];
+        if (global) return [global integerValue];
+    }
+    return def;
+}
+
+/** Read a per-gamebox boolean setting, falling back to a global NSUserDefaults key. */
+- (BOOL)_boolSettingForKey:(NSString *)gameboxKey
+                  globalKey:(nullable NSString *)globalKey
+               defaultValue:(BOOL)def
+{
+    id val = [_representedSession gameSettingForKey:gameboxKey];
+    if (val != nil) return [val boolValue];
+    if (globalKey) {
+        id global = [[NSUserDefaults standardUserDefaults] objectForKey:globalKey];
+        if (global != nil) return [global boolValue];
+    }
+    return def;
+}
+
+// ---------------------------------------------------------------------------
 // Session binding
 // ---------------------------------------------------------------------------
 
@@ -929,6 +1223,44 @@ static VICEInspectorController *_sharedInstance;
     }
 
     [self _refreshAllPanes];
+    [self _applyGameboxSettings];
+}
+
+/// Apply gamebox-specific settings that live outside the emulator (rendering
+/// style on the Metal view, and input controller preferences) after the
+/// session is bound so they take effect immediately.
+- (void)_applyGameboxSettings {
+    if (!_representedSession) return;
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+
+    // Rendering style
+    VICEMetalView *mv = wc.renderingView;
+    if (mv) {
+        id saved = [_representedSession gameSettingForKey:VICEGameSettingRenderingStyle];
+        if (saved) mv.renderingStyle = (VICERenderingStyle)[saved integerValue];
+    }
+
+    // Input controller settings
+    VICEInputController *ic = wc.inputController;
+    if (ic) {
+        id gpPort = [_representedSession gameSettingForKey:VICEGameSettingGamepadPort];
+        if (gpPort) {
+            ic.gamepadJoystickPort = ([gpPort integerValue] == 0)
+                ? VICEJoystickPort1 : VICEJoystickPort2;
+        }
+        id mouseOn = [_representedSession gameSettingForKey:VICEGameSettingMouseJoystick];
+        if (mouseOn) ic.mouseJoystickEnabled = [mouseOn boolValue];
+        id mousePort = [_representedSession gameSettingForKey:VICEGameSettingMousePort];
+        if (mousePort) {
+            ic.mouseJoystickPort = ([mousePort integerValue] == 0)
+                ? VICEJoystickPort1 : VICEJoystickPort2;
+        }
+        id af = [_representedSession gameSettingForKey:VICEGameSettingAutoFire];
+        if (af) ic.autoFireEnabled = [af boolValue];
+        id afRate = [_representedSession gameSettingForKey:VICEGameSettingAutoFireRate];
+        if (afRate) ic.autoFireRate = (NSUInteger)[afRate integerValue];
+    }
 }
 
 - (void)observeValueForKeyPath:(NSString *)keyPath
@@ -951,6 +1283,7 @@ static VICEInspectorController *_sharedInstance;
     [self _refreshCPUPane];
     [self _refreshJoystickPane];
     [self _refreshDrivesPane];
+    [self _refreshVideoPane];
 }
 
 - (void)_refreshGameboxPane {
@@ -993,36 +1326,83 @@ static VICEInspectorController *_sharedInstance;
 
 - (void)_refreshCPUPane {
     VICEEmulator *em = _representedSession.emulator;
-    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
 
-    // CPU speed
-    NSInteger spd = em ? em.emulationSpeed : 100;
-    _cpuSpeedSlider.integerValue = (spd < 10) ? 10 : (spd > 500) ? 500 : spd;
-    _cpuSpeedLabel.stringValue   = [NSString stringWithFormat:@"%ld%%", (long)spd];
+    // CPU speed — prefer gamebox setting; fall back to emulator live value
+    NSInteger savedSpeed = [self _intSettingForKey:VICEGameSettingCPUSpeed globalKey:nil defaultValue:0];
+    NSInteger spd = (savedSpeed > 0) ? savedSpeed : (em ? em.emulationSpeed : 100);
+    // Map the saved speed to the nearest discrete stop index
+    NSUInteger stopIdx = kSpeedDefaultIdx;
+    NSInteger bestDiff = NSIntegerMax;
+    for (NSUInteger i = 0; i < kSpeedStopCount; i++) {
+        NSInteger diff = ABS(kSpeedStops[i] - spd);
+        if (diff < bestDiff) { bestDiff = diff; stopIdx = i; }
+    }
+    _cpuSpeedSlider.integerValue = (NSInteger)stopIdx;
+    _cpuSpeedLabel.stringValue   = [NSString stringWithFormat:@"%ld%%", (long)kSpeedStops[stopIdx]];
 
     // TV standard
-    [_tvStandardPopup selectItemAtIndex:[d boolForKey:kPrefsUseNTSC] ? 1 : 0];
+    BOOL useNTSC = [self _boolSettingForKey:VICEGameSettingTVStandard
+                                   globalKey:kPrefsUseNTSC
+                                defaultValue:NO];
+    [_tvStandardPopup selectItemAtIndex:useNTSC ? 1 : 0];
 
-    // SID 1
-    [_sid1ModelPopup selectItemAtIndex:(NSInteger)[d integerForKey:kPrefsSIDModel]];
+    // SID 1 model
+    NSInteger sid1 = [self _intSettingForKey:VICEGameSettingSID1Model
+                                    globalKey:kPrefsSIDModel
+                                 defaultValue:0];
+    [_sid1ModelPopup selectItemAtIndex:sid1];
 
     // Extra SIDs
-    NSUInteger extra = em ? em.extraSIDCount : 0;
+    NSUInteger extra = (NSUInteger)[self _intSettingForKey:VICEGameSettingExtraSIDCount
+                                                  globalKey:nil
+                                               defaultValue:em ? (NSInteger)em.extraSIDCount : 0];
     _stereoSIDCheckbox.state = (extra >= 1) ? NSControlStateValueOn : NSControlStateValueOff;
     _tripleSIDCheckbox.state  = (extra >= 2) ? NSControlStateValueOn : NSControlStateValueOff;
-    if (em) {
-        [_sid2ModelPopup   selectItemAtIndex:(NSInteger)em.sid2Model];
-        [_sid3ModelPopup   selectItemAtIndex:(NSInteger)em.sid3Model];
-        // Map address to popup index
-        [_sid2AddressPopup selectItemAtIndex:[self _sid2AddressIndex:em.sid2Address]];
-        [_sid3AddressPopup selectItemAtIndex:[self _sid3AddressIndex:em.sid3Address]];
-    }
+
+    NSInteger sid2Model = [self _intSettingForKey:VICEGameSettingSID2Model globalKey:nil defaultValue:em ? (NSInteger)em.sid2Model : 0];
+    NSInteger sid3Model = [self _intSettingForKey:VICEGameSettingSID3Model globalKey:nil defaultValue:em ? (NSInteger)em.sid3Model : 0];
+    NSUInteger sid2Addr = (NSUInteger)[self _intSettingForKey:VICEGameSettingSID2Address globalKey:nil defaultValue:em ? (NSInteger)em.sid2Address : 0xDE00];
+    NSUInteger sid3Addr = (NSUInteger)[self _intSettingForKey:VICEGameSettingSID3Address globalKey:nil defaultValue:em ? (NSInteger)em.sid3Address : 0xDF00];
+    [_sid2ModelPopup   selectItemAtIndex:sid2Model];
+    [_sid3ModelPopup   selectItemAtIndex:sid3Model];
+    [_sid2AddressPopup selectItemAtIndex:[self _sid2AddressIndex:sid2Addr]];
+    [_sid3AddressPopup selectItemAtIndex:[self _sid3AddressIndex:sid3Addr]];
 
     // Checkboxes
-    _trueDriveCheckbox.state = [d boolForKey:kPrefsTrueDrive]
-        ? NSControlStateValueOn : NSControlStateValueOff;
-    _warpCheckbox.state = [d boolForKey:kPrefsWarpStartup]
-        ? NSControlStateValueOn : NSControlStateValueOff;
+    BOOL tde = [self _boolSettingForKey:VICEGameSettingTrueDriveEmulation
+                               globalKey:kPrefsTrueDrive
+                            defaultValue:NO];
+    _trueDriveCheckbox.state = tde ? NSControlStateValueOn : NSControlStateValueOff;
+
+    BOOL warp = [self _boolSettingForKey:VICEGameSettingWarpOnStartup
+                                globalKey:kPrefsWarpStartup
+                             defaultValue:NO];
+    _warpCheckbox.state = warp ? NSControlStateValueOn : NSControlStateValueOff;
+
+    // SID filter
+    BOOL filterOn = [self _boolSettingForKey:VICEGameSettingSIDFilter
+                                    globalKey:nil
+                                 defaultValue:em ? em.sidFilterEnabled : YES];
+    _sidFilterCheckbox.state = filterOn ? NSControlStateValueOn : NSControlStateValueOff;
+
+    // reSID sampling
+    NSInteger sampling = [self _intSettingForKey:VICEGameSettingSIDSampling
+                                        globalKey:nil
+                                     defaultValue:em ? (NSInteger)em.sidSamplingMethod : 2];
+    [_sidSamplingPopup selectItemAtIndex:(NSInteger)MIN((NSUInteger)sampling, 2U)];
+
+    // REU
+    BOOL reuOn = [self _boolSettingForKey:VICEGameSettingREUEnabled globalKey:nil defaultValue:em ? em.reuEnabled : NO];
+    _reuCheckbox.state = reuOn ? NSControlStateValueOn : NSControlStateValueOff;
+    _reuSizePopup.enabled = reuOn;
+    if (em) {
+        NSInteger savedREU = [self _intSettingForKey:VICEGameSettingREUSizeKB globalKey:nil defaultValue:0];
+        NSUInteger reuKB = (savedREU > 0) ? (NSUInteger)savedREU : em.reuSize;
+        NSArray<NSNumber *> *sizes = @[@128, @256, @512, @1024, @2048, @4096, @8192, @16384];
+        NSUInteger reuIdx = [sizes indexOfObject:@(reuKB)];
+        if (reuIdx == NSNotFound) reuIdx = 2;
+        [_reuSizePopup selectItemAtIndex:(NSInteger)reuIdx];
+    }
 
     [self _updateSIDControlStates];
 }
@@ -1041,6 +1421,29 @@ static VICEInspectorController *_sharedInstance;
     return (idx == NSNotFound) ? 1 : (NSInteger)idx;
 }
 
+- (void)_refreshVideoPane {
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    VICEMetalView *mv = wc.renderingView;
+
+    NSInteger renderStyle = [self _intSettingForKey:VICEGameSettingRenderingStyle
+                                           globalKey:nil
+                                        defaultValue:mv ? (NSInteger)mv.renderingStyle : 0];
+    [_renderingStylePopup selectItemAtIndex:renderStyle];
+
+    VICEEmulator *em = _representedSession.emulator;
+    NSUInteger liveBorderVICEMode = em ? em.borderMode : 0;
+    // Map VICE border modes 0,1,3 → popup index 0,1,2
+    NSInteger liveBorderIdx = (liveBorderVICEMode == 0) ? 0 : (liveBorderVICEMode == 1) ? 1 : 2;
+    NSInteger savedBorderVICEMode = [self _intSettingForKey:VICEGameSettingBorderMode
+                                                   globalKey:nil
+                                                defaultValue:-1];
+    NSInteger borderIdx = (savedBorderVICEMode >= 0)
+        ? ((savedBorderVICEMode == 0) ? 0 : (savedBorderVICEMode == 1) ? 1 : 2)
+        : liveBorderIdx;
+    [_borderModePopup selectItemAtIndex:borderIdx];
+}
+
 - (void)_refreshJoystickPane {
     // Must run on main thread (UI updates)
     if (![NSThread isMainThread]) {
@@ -1053,8 +1456,29 @@ static VICEInspectorController *_sharedInstance;
         (VICEWindowController *)_representedSession.windowControllers.firstObject;
     VICEInputController *ic = wc.inputController;
     if (ic) {
-        [_gamepadPortPopup selectItemAtIndex:
-            (ic.gamepadJoystickPort == VICEJoystickPort1) ? 0 : 1];
+        // Gamepad port — prefer gamebox setting
+        NSInteger gpPort = [self _intSettingForKey:VICEGameSettingGamepadPort globalKey:nil
+                                      defaultValue:(ic.gamepadJoystickPort == VICEJoystickPort1) ? 0 : 1];
+        [_gamepadPortPopup selectItemAtIndex:gpPort];
+
+        // Mouse as joystick
+        BOOL mouseOn = [self _boolSettingForKey:VICEGameSettingMouseJoystick globalKey:nil
+                                   defaultValue:ic.isMouseJoystickEnabled];
+        _mouseJoystickCheckbox.state = mouseOn ? NSControlStateValueOn : NSControlStateValueOff;
+        NSInteger mousePort = [self _intSettingForKey:VICEGameSettingMousePort globalKey:nil
+                                         defaultValue:(ic.mouseJoystickPort == VICEJoystickPort1) ? 0 : 1];
+        [_mousePortPopup selectItemAtIndex:mousePort];
+        _mousePortPopup.enabled = mouseOn;
+
+        // Auto-fire
+        BOOL afOn = [self _boolSettingForKey:VICEGameSettingAutoFire globalKey:nil
+                                defaultValue:ic.isAutoFireEnabled];
+        _autoFireCheckbox.state = afOn ? NSControlStateValueOn : NSControlStateValueOff;
+        NSInteger afRate = [self _intSettingForKey:VICEGameSettingAutoFireRate globalKey:nil
+                                      defaultValue:(NSInteger)ic.autoFireRate];
+        NSUInteger rateIdx = (afRate <= 4) ? 0 : (afRate <= 8) ? 1 : 2;
+        [_autoFireSpeedPopup selectItemAtIndex:(NSInteger)rateIdx];
+        _autoFireSpeedPopup.enabled = afOn;
     }
 
     // Reload the controller table and toggle the placeholder label
@@ -1069,8 +1493,12 @@ static VICEInspectorController *_sharedInstance;
     [self _setTestIndicator:_testCellDown  active:NO];
     [self _setTestIndicator:_testCellLeft  active:NO];
     [self _setTestIndicator:_testCellRight active:NO];
-    [self _setTestIndicator:_testCellA     active:NO];
-    [self _setTestIndicator:_testCellB     active:NO];
+    [self _setTestIndicator:_testCellA       active:NO];
+    [self _setTestIndicator:_testCellB       active:NO];
+    [self _setTestIndicator:_testCellX       active:NO];
+    [self _setTestIndicator:_testCellY       active:NO];
+    [self _setTestIndicator:_testCellMenu    active:NO];
+    [self _setTestIndicator:_testCellOptions active:NO];
 
     GCExtendedGamepad *gp = [GCController controllers].firstObject.extendedGamepad;
     if (gp) {
@@ -1093,6 +1521,20 @@ static VICEInspectorController *_sharedInstance;
         gp.buttonB.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
             dispatch_async(dispatch_get_main_queue(), ^{ [ws _setTestIndicator:ws.testCellB active:pressed]; });
         };
+        gp.buttonX.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [ws _setTestIndicator:ws.testCellX active:pressed]; });
+        };
+        gp.buttonY.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [ws _setTestIndicator:ws.testCellY active:pressed]; });
+        };
+        gp.buttonMenu.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
+            dispatch_async(dispatch_get_main_queue(), ^{ [ws _setTestIndicator:ws.testCellMenu active:pressed]; });
+        };
+        if (gp.buttonOptions) {
+            gp.buttonOptions.pressedChangedHandler = ^(GCControllerButtonInput *b, float v, BOOL pressed) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [ws _setTestIndicator:ws.testCellOptions active:pressed]; });
+            };
+        }
     }
 }
 
@@ -1268,73 +1710,120 @@ static VICEInspectorController *_sharedInstance;
 // ---------------------------------------------------------------------------
 
 - (void)_cpuSpeedChanged:(NSSlider *)sender {
-    NSInteger pct = sender.integerValue;
+    NSInteger rawIdx = MIN(MAX(sender.integerValue, 0), (NSInteger)(kSpeedStopCount - 1));
+    NSUInteger idx = (NSUInteger)rawIdx;
+    NSInteger pct = kSpeedStops[idx];
     _cpuSpeedLabel.stringValue = [NSString stringWithFormat:@"%ld%%", (long)pct];
     _representedSession.emulator.emulationSpeed = pct;
+    [_representedSession setGameSetting:@(pct) forKey:VICEGameSettingCPUSpeed];
 }
 
 - (void)_tvStandardChanged:(NSPopUpButton *)sender {
     BOOL ntsc = (sender.indexOfSelectedItem == 1);
     [[NSUserDefaults standardUserDefaults] setBool:ntsc forKey:kPrefsUseNTSC];
     _representedSession.emulator.useNTSC = ntsc;
+    [_representedSession setGameSetting:@(sender.indexOfSelectedItem) forKey:VICEGameSettingTVStandard];
 }
 
 - (void)_sid1ModelChanged:(NSPopUpButton *)sender {
     NSInteger idx = sender.indexOfSelectedItem;
     [[NSUserDefaults standardUserDefaults] setInteger:idx forKey:kPrefsSIDModel];
     _representedSession.emulator.sidModel = (NSUInteger)idx;
+    [_representedSession setGameSetting:@(idx) forKey:VICEGameSettingSID1Model];
 }
 
 - (void)_stereoSIDToggled:(NSButton *)sender {
     BOOL on = (sender.state == NSControlStateValueOn);
-    // If disabling stereo, also disable triple
     if (!on) {
         _tripleSIDCheckbox.state = NSControlStateValueOff;
         _representedSession.emulator.extraSIDCount = 0;
+        [_representedSession setGameSetting:@(0) forKey:VICEGameSettingExtraSIDCount];
     } else {
         _representedSession.emulator.extraSIDCount = 1;
+        [_representedSession setGameSetting:@(1) forKey:VICEGameSettingExtraSIDCount];
     }
     [self _updateSIDControlStates];
 }
 
 - (void)_tripleSIDToggled:(NSButton *)sender {
     BOOL on = (sender.state == NSControlStateValueOn);
-    _representedSession.emulator.extraSIDCount = on ? 2 : 1;
+    NSUInteger count = on ? 2 : 1;
+    _representedSession.emulator.extraSIDCount = count;
+    [_representedSession setGameSetting:@(count) forKey:VICEGameSettingExtraSIDCount];
     [self _updateSIDControlStates];
 }
 
 - (void)_sid2ModelChanged:(NSPopUpButton *)sender {
     _representedSession.emulator.sid2Model = (NSUInteger)sender.indexOfSelectedItem;
+    [_representedSession setGameSetting:@(sender.indexOfSelectedItem) forKey:VICEGameSettingSID2Model];
 }
 
 - (void)_sid3ModelChanged:(NSPopUpButton *)sender {
     _representedSession.emulator.sid3Model = (NSUInteger)sender.indexOfSelectedItem;
+    [_representedSession setGameSetting:@(sender.indexOfSelectedItem) forKey:VICEGameSettingSID3Model];
 }
 
 - (void)_sid2AddressChanged:(NSPopUpButton *)sender {
     NSArray *addrs = @[@(0xD420), @(0xD500), @(0xDE00), @(0xDF00)];
     NSUInteger idx = (NSUInteger)sender.indexOfSelectedItem;
-    if (idx < addrs.count)
-        _representedSession.emulator.sid2Address = [addrs[idx] unsignedIntegerValue];
+    if (idx < addrs.count) {
+        NSUInteger addr = [addrs[idx] unsignedIntegerValue];
+        _representedSession.emulator.sid2Address = addr;
+        [_representedSession setGameSetting:@(addr) forKey:VICEGameSettingSID2Address];
+    }
 }
 
 - (void)_sid3AddressChanged:(NSPopUpButton *)sender {
     NSArray *addrs = @[@(0xD440), @(0xDF00), @(0xDE00)];
     NSUInteger idx = (NSUInteger)sender.indexOfSelectedItem;
-    if (idx < addrs.count)
-        _representedSession.emulator.sid3Address = [addrs[idx] unsignedIntegerValue];
+    if (idx < addrs.count) {
+        NSUInteger addr = [addrs[idx] unsignedIntegerValue];
+        _representedSession.emulator.sid3Address = addr;
+        [_representedSession setGameSetting:@(addr) forKey:VICEGameSettingSID3Address];
+    }
 }
 
 - (void)_trueDriveChanged:(NSButton *)sender {
     BOOL on = (sender.state == NSControlStateValueOn);
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:kPrefsTrueDrive];
     _representedSession.emulator.trueDriveEmulation = on;
+    [_representedSession setGameSetting:@(on) forKey:VICEGameSettingTrueDriveEmulation];
 }
 
 - (void)_warpChanged:(NSButton *)sender {
     BOOL on = (sender.state == NSControlStateValueOn);
     [[NSUserDefaults standardUserDefaults] setBool:on forKey:kPrefsWarpStartup];
     _representedSession.emulator.warpEnabled = on;
+    [_representedSession setGameSetting:@(on) forKey:VICEGameSettingWarpOnStartup];
+}
+
+- (void)_sidFilterChanged:(NSButton *)sender {
+    BOOL on = (sender.state == NSControlStateValueOn);
+    _representedSession.emulator.sidFilterEnabled = on;
+    [_representedSession setGameSetting:@(on) forKey:VICEGameSettingSIDFilter];
+}
+
+- (void)_sidSamplingChanged:(NSPopUpButton *)sender {
+    NSUInteger method = (NSUInteger)sender.indexOfSelectedItem;
+    _representedSession.emulator.sidSamplingMethod = method;
+    [_representedSession setGameSetting:@(method) forKey:VICEGameSettingSIDSampling];
+}
+
+- (void)_reuChanged:(NSButton *)sender {
+    BOOL on = (sender.state == NSControlStateValueOn);
+    _representedSession.emulator.reuEnabled = on;
+    _reuSizePopup.enabled = on;
+    [_representedSession setGameSetting:@(on) forKey:VICEGameSettingREUEnabled];
+}
+
+- (void)_reuSizeChanged:(NSPopUpButton *)sender {
+    NSArray<NSNumber *> *sizes = @[@128, @256, @512, @1024, @2048, @4096, @8192, @16384];
+    NSUInteger idx = (NSUInteger)sender.indexOfSelectedItem;
+    if (idx < sizes.count) {
+        NSUInteger kb = sizes[idx].unsignedIntegerValue;
+        _representedSession.emulator.reuSize = kb;
+        [_representedSession setGameSetting:@(kb) forKey:VICEGameSettingREUSizeKB];
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -1351,6 +1840,43 @@ static VICEInspectorController *_sharedInstance;
     VICEWindowController *wc =
         (VICEWindowController *)_representedSession.windowControllers.firstObject;
     wc.inputController.gamepadJoystickPort = port;
+    [_representedSession setGameSetting:@(sender.indexOfSelectedItem) forKey:VICEGameSettingGamepadPort];
+}
+
+- (void)_mouseJoystickChanged:(NSButton *)sender {
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    BOOL enabled = sender.state == NSControlStateValueOn;
+    wc.inputController.mouseJoystickEnabled = enabled;
+    _mousePortPopup.enabled = enabled;
+    [_representedSession setGameSetting:@(enabled) forKey:VICEGameSettingMouseJoystick];
+}
+
+- (void)_mousePortChanged:(NSPopUpButton *)sender {
+    VICEJoystickPort port = (sender.indexOfSelectedItem == 0)
+        ? VICEJoystickPort1 : VICEJoystickPort2;
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    wc.inputController.mouseJoystickPort = port;
+    [_representedSession setGameSetting:@(sender.indexOfSelectedItem) forKey:VICEGameSettingMousePort];
+}
+
+- (void)_autoFireChanged:(NSButton *)sender {
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    BOOL enabled = sender.state == NSControlStateValueOn;
+    wc.inputController.autoFireEnabled = enabled;
+    _autoFireSpeedPopup.enabled = enabled;
+    [_representedSession setGameSetting:@(enabled) forKey:VICEGameSettingAutoFire];
+}
+
+- (void)_autoFireSpeedChanged:(NSPopUpButton *)sender {
+    static const NSUInteger rates[] = {4, 8, 15};
+    NSUInteger idx = (NSUInteger)MIN(sender.indexOfSelectedItem, 2);
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    wc.inputController.autoFireRate = rates[idx];
+    [_representedSession setGameSetting:@(rates[idx]) forKey:VICEGameSettingAutoFireRate];
 }
 
 // ---------------------------------------------------------------------------
@@ -1381,6 +1907,34 @@ static VICEInspectorController *_sharedInstance;
     if (row < 0 || row >= (NSInteger)_driveRows.count) return;
     VICEDriveRow *driveRow = _driveRows[(NSUInteger)row];
     [_representedSession unmountDiskFromUnit:driveRow.unit];
+}
+
+// ---------------------------------------------------------------------------
+// Control actions — Video
+// ---------------------------------------------------------------------------
+
+- (void)_renderingStyleChanged:(NSPopUpButton *)sender {
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    VICERenderingStyle style = (VICERenderingStyle)sender.indexOfSelectedItem;
+    wc.renderingView.renderingStyle = style;
+    [_representedSession setGameSetting:@(style) forKey:VICEGameSettingRenderingStyle];
+}
+
+- (void)_borderModeChanged:(NSPopUpButton *)sender {
+    // Popup: 0=Normal, 1=Full, 2=No border → VICE modes: 0, 1, 3
+    static const NSUInteger viceModes[] = {0, 1, 3};
+    NSUInteger idx = (NSUInteger)MIN(sender.indexOfSelectedItem, 2);
+    NSUInteger viceMode = viceModes[idx];
+    _representedSession.emulator.borderMode = viceMode;
+    [_representedSession setGameSetting:@(viceMode) forKey:VICEGameSettingBorderMode];
+}
+
+- (void)_screenshotButtonClicked:(id)sender {
+    (void)sender;
+    VICEWindowController *wc =
+        (VICEWindowController *)_representedSession.windowControllers.firstObject;
+    [wc takeScreenshot:sender];
 }
 
 // ---------------------------------------------------------------------------

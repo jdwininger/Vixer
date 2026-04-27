@@ -42,6 +42,13 @@ typedef NS_ENUM(NSUInteger, VICERenderingStyle) {
 /** The viewport rect within the view's bounds that the frame occupies (letterboxed). */
 @property (nonatomic, readonly) CGRect viewportRect;
 
+/**
+ * Synchronously captures the current C64 frame as PNG data.
+ * Returns nil if no frame has been rendered yet.
+ * Thread-safe.
+ */
+- (nullable NSData *)captureScreenshotPNGData;
+
 @end
 
 NS_ASSUME_NONNULL_END

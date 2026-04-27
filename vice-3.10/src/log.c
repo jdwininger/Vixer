@@ -597,6 +597,7 @@ void log_close_all(void)
 
     lib_free(logs);
     logs = NULL;
+    num_logs = 0;
 
     UNLOCK();
 }

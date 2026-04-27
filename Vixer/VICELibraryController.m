@@ -32,15 +32,15 @@ static const CGFloat kPanelH   = kWinH - kTitleH;
 static const CGFloat kPanelW   = kWinW / 3.0;    // 170 each
 static const CGFloat kIconPt   = 58.0;            // SF Symbol point size
 
-// Background colour (C64 breadbin warm tan palette)
-#define kBGColor [NSColor colorWithSRGBRed:0.264 green:0.229 blue:0.204 alpha:1.0]
-#define kDivColor [NSColor colorWithSRGBRed:0.41 green:0.27 blue:0.15 alpha:0.8]
-#define kTitleColor [NSColor colorWithWhite:0.92 alpha:1.0]
-#define kLabelColor [NSColor colorWithWhite:0.78 alpha:1.0]
-#define kHoverFill [NSColor colorWithWhite:1.0 alpha:0.07]
-#define kPressFill [NSColor colorWithWhite:1.0 alpha:0.15]
-#define kDropFill  [[NSColor controlAccentColor] colorWithAlphaComponent:0.18]
-#define kDropBorder [NSColor controlAccentColor]
+// Color scheme — C64 hardware two-tone (tan panels, brown bars)
+#define kPanelBG    [NSColor colorWithSRGBRed:0.780 green:0.700 blue:0.578 alpha:1.0]
+#define kDivColor   [NSColor colorWithSRGBRed:0.430 green:0.350 blue:0.265 alpha:0.5]
+#define kTitleColor [NSColor colorWithSRGBRed:0.118 green:0.086 blue:0.055 alpha:1.0]
+#define kLabelColor [NSColor colorWithSRGBRed:0.380 green:0.305 blue:0.225 alpha:1.0]
+#define kHoverFill  [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0]
+#define kPressFill  [NSColor colorWithSRGBRed:0.155 green:0.120 blue:0.090 alpha:1.0]
+#define kDropFill   [[NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0] colorWithAlphaComponent:0.18]
+#define kDropBorder [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0]
 
 static NSString * const kGamesFolder = @"C64 Games";
 
@@ -146,22 +146,24 @@ static NSSet<NSString *> *kImportableExtensions(void) {
                                                         weight:NSFontWeightThin];
     img = [img imageWithSymbolConfiguration:cfg];
 
-    NSColor *iconColor = _dropHighlighted ? [NSColor controlAccentColor] : kTitleColor;
+    NSColor *iconColor = _dropHighlighted       ? kDropBorder
+                         : (_hovered || _pressed) ? [NSColor whiteColor]
+                         : kTitleColor;
+    // Build a tinted version: fill with iconColor then mask to symbol shape.
     NSImage *tinted = [NSImage imageWithSize:img.size flipped:NO drawingHandler:^BOOL(NSRect r) {
-        [iconColor set];
-        [img drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationSourceAtop fraction:1.0];
+        [iconColor setFill];
+        NSRectFill(r);
+        [img drawInRect:r fromRect:NSZeroRect operation:NSCompositingOperationDestinationIn fraction:1.0];
         return YES;
     }];
-    // draw the base image then tint
     NSSize iSz = img.size;
     CGFloat ix = (bounds.size.width - iSz.width) / 2.0;
     CGFloat iy = (bounds.size.height - iSz.height) / 2.0 + 22.0; // shift up to leave room for label
-    (void)tinted;
-    [img drawInRect:NSMakeRect(ix, iy, iSz.width, iSz.height)
-           fromRect:NSZeroRect
-          operation:NSCompositingOperationSourceOver
-           fraction:_dropHighlighted ? 1.0 : (_hovered ? 1.0 : 0.85)
-     respectFlipped:YES hints:nil];
+    [tinted drawInRect:NSMakeRect(ix, iy, iSz.width, iSz.height)
+              fromRect:NSZeroRect
+             operation:NSCompositingOperationSourceOver
+              fraction:1.0
+        respectFlipped:YES hints:nil];
 
     // --- Label ---
     NSMutableParagraphStyle *ps = [[NSMutableParagraphStyle alloc] init];
@@ -169,7 +171,9 @@ static NSSet<NSString *> *kImportableExtensions(void) {
     ps.lineBreakMode = NSLineBreakByWordWrapping;
     NSDictionary *attrs = @{
         NSFontAttributeName:            [NSFont systemFontOfSize:12.5 weight:NSFontWeightMedium],
-        NSForegroundColorAttributeName: _dropHighlighted ? [NSColor controlAccentColor] : kLabelColor,
+        NSForegroundColorAttributeName: _dropHighlighted       ? kDropBorder
+                                       : (_hovered || _pressed) ? [NSColor whiteColor]
+                                       : kLabelColor,
         NSParagraphStyleAttributeName:  ps
     };
     NSRect labelRect = NSMakeRect(8, 10, bounds.size.width - 16, 36);
@@ -204,7 +208,8 @@ static NSSet<NSString *> *kImportableExtensions(void) {
     win.titlebarAppearsTransparent     = YES;
     win.titleVisibility                = NSWindowTitleHidden;
     win.movableByWindowBackground      = YES;
-    win.backgroundColor                = kBGColor;
+    win.backgroundColor                = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0];
+    win.appearance                     = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
     // Fixed size — not resizable
     win.minSize = win.maxSize = NSMakeSize(kWinW, kWinH);
 
@@ -246,14 +251,23 @@ static NSSet<NSString *> *kImportableExtensions(void) {
 {
     NSView *content = self.window.contentView;
 
-    // Background fill (NSVisualEffectView would look great but kBGColor is fine)
+    // Tan panel background — local Aqua appearance so labels/controls render dark on light
     content.wantsLayer = YES;
-    content.layer.backgroundColor = kBGColor.CGColor;
+    content.layer.backgroundColor = kPanelBG.CGColor;
+    content.appearance = [NSAppearance appearanceNamed:NSAppearanceNameAqua];
+
+    // ── Dark brown header covering the titlebar + title zone ──────────────────
+    NSView *hdrBar = [[NSView alloc] initWithFrame:NSMakeRect(0, kPanelH, kWinW, kTitleH)];
+    hdrBar.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;
+    hdrBar.wantsLayer = YES;
+    hdrBar.layer.backgroundColor = [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0].CGColor;
+    hdrBar.appearance = [NSAppearance appearanceNamed:NSAppearanceNameDarkAqua];
+    [content addSubview:hdrBar];
 
     // ── Title label ──────────────────────────────────────────────────────────
     NSTextField *title = [NSTextField labelWithString:@"Welcome to Vixer."];
     title.font      = [NSFont systemFontOfSize:22 weight:NSFontWeightSemibold];
-    title.textColor = kTitleColor;
+    title.textColor = [NSColor colorWithSRGBRed:0.920 green:0.870 blue:0.790 alpha:1.0];
     title.alignment = NSTextAlignmentCenter;
     title.frame     = NSMakeRect(0, kWinH - kTitleH + 2, kWinW, kTitleH - 4);
     title.autoresizingMask = NSViewWidthSizable | NSViewMinYMargin;

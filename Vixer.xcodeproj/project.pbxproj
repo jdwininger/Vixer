@@ -61,6 +61,7 @@
 		C078F56BFD42A9A4614180D1 /* main.c in Sources */ = {isa = PBXBuildFile; fileRef = B9A546590D6D63A566840176 /* main.c */; };
 		C6ACB999AD02406E677408F1 /* VICEAppController.m in Sources */ = {isa = PBXBuildFile; fileRef = 0C974F0D60915968DE0C59BF /* VICEAppController.m */; };
 		C74389837FF89CD42CDFBB07 /* VICELibraryPopoverController.m in Sources */ = {isa = PBXBuildFile; fileRef = D50C05B012264F66D4A41A92 /* VICELibraryPopoverController.m */; };
+		CC22DD33EE44FF5500AABB11 /* VICEDocumentsPopoverController.m in Sources */ = {isa = PBXBuildFile; fileRef = BB11CC22DD33EE44FF5500AA /* VICEDocumentsPopoverController.m */; };
 		CC138ED9C98A2613C3E143B8 /* archdep.c in Sources */ = {isa = PBXBuildFile; fileRef = 9635A9923764F9E928178980 /* archdep.c */; };
 		D540B385E98BA90F24AA8701 /* VICEROMPanelView.m in Sources */ = {isa = PBXBuildFile; fileRef = B75D4B6F5262129A54A4BE40 /* VICEROMPanelView.m */; };
 		E3E0399C5B0060D539C3A82F /* VICEInputController.m in Sources */ = {isa = PBXBuildFile; fileRef = 0427B252B13B8B613EB2CB32 /* VICEInputController.m */; };
@@ -89,6 +90,8 @@
 		0E6B86019D5EF6819B13DC9B /* kbd.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = kbd.c; sourceTree = "<group>"; };
 		10F3CB9CEF76B0DA4A39A83C /* console.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = console.c; sourceTree = "<group>"; };
 		1369C7EC7FF62F2A417274BA /* VICELibraryPopoverController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = VICELibraryPopoverController.h; sourceTree = "<group>"; };
+		AA00BB11CC22DD33EE44FF55 /* VICEDocumentsPopoverController.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = VICEDocumentsPopoverController.h; sourceTree = "<group>"; };
+		BB11CC22DD33EE44FF5500AA /* VICEDocumentsPopoverController.m */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.objc; path = VICEDocumentsPopoverController.m; sourceTree = "<group>"; };
 		1CD70B7DD742A5618D470AF8 /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; path = AudioToolbox.framework; sourceTree = "<group>"; };
 		1F61F5198C90E7F4B64AE9F3 /* c64scui.c */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.c; path = c64scui.c; sourceTree = "<group>"; };
 		21451CA722D19BD7DF662BE4 /* archdep.h */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.c.h; path = archdep.h; sourceTree = "<group>"; };
@@ -254,6 +257,8 @@
 				EC6052982F2C350AAE72BD51 /* VICELibraryController.m */,
 				1369C7EC7FF62F2A417274BA /* VICELibraryPopoverController.h */,
 				D50C05B012264F66D4A41A92 /* VICELibraryPopoverController.m */,
+				AA00BB11CC22DD33EE44FF55 /* VICEDocumentsPopoverController.h */,
+				BB11CC22DD33EE44FF5500AA /* VICEDocumentsPopoverController.m */,
 				FF9CF5658AC5D0D50EBF6B61 /* VICEMetalView.h */,
 				448C46BC882EED4C14F43C3E /* VICEMetalView.m */,
 				295627A54E77FD0C937BF4CC /* VICEPreferencesController.h */,
@@ -418,6 +423,7 @@
 				041E677641E2BD7019D8A2A3 /* VICEInspectorController.m in Sources */,
 				5A8720B840A3A560FD5BD219 /* VICELibraryController.m in Sources */,
 				C74389837FF89CD42CDFBB07 /* VICELibraryPopoverController.m in Sources */,
+				CC22DD33EE44FF5500AABB11 /* VICEDocumentsPopoverController.m in Sources */,
 				9C2DD685BF6327E6A9C72E1A /* VICEMetalView.m in Sources */,
 				72A72EF0AB8A71E1959AEC36 /* VICEPreferencesController.m in Sources */,
 				21EB3BFE33B0F80EC9C33443 /* VICEROMDropzone.m in Sources */,

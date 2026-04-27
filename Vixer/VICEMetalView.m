@@ -85,7 +85,7 @@ typedef struct {
 {
     _device       = self.device;
     _textureLock  = OS_UNFAIR_LOCK_INIT;
-    _renderingStyle = VICERenderingStyleSmooth;
+    _renderingStyle = VICERenderingStyleNormal;
 
     self.delegate          = self;
     self.paused            = YES;   // We drive redraws manually
@@ -206,6 +206,44 @@ typedef struct {
     dispatch_async(dispatch_get_main_queue(), ^{
         [self draw];
     });
+}
+
+// -------------------------------------------------------------------------
+// Screenshot capture
+// -------------------------------------------------------------------------
+
+- (nullable NSData *)captureScreenshotPNGData
+{
+    os_unfair_lock_lock(&_textureLock);
+    id<MTLTexture> tex = _frameTexture;
+    NSUInteger w = _frameWidth;
+    NSUInteger h = _frameHeight;
+    os_unfair_lock_unlock(&_textureLock);
+
+    if (!tex || w == 0 || h == 0) return nil;
+
+    // The texture is MTLPixelFormatRGBA8Unorm with MTLStorageModeShared — getBytes works.
+    NSUInteger bytesPerRow = w * 4;
+    NSMutableData *raw = [NSMutableData dataWithLength:bytesPerRow * h];
+    [tex getBytes:raw.mutableBytes
+      bytesPerRow:bytesPerRow
+       fromRegion:MTLRegionMake2D(0, 0, w, h)
+      mipmapLevel:0];
+
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(
+        raw.mutableBytes, w, h, 8, bytesPerRow, cs,
+        kCGBitmapByteOrderDefault | kCGImageAlphaNoneSkipLast);
+    CGColorSpaceRelease(cs);
+    if (!ctx) return nil;
+
+    CGImageRef cgImg = CGBitmapContextCreateImage(ctx);
+    CGContextRelease(ctx);
+    if (!cgImg) return nil;
+
+    NSBitmapImageRep *rep = [[NSBitmapImageRep alloc] initWithCGImage:cgImg];
+    CGImageRelease(cgImg);
+    return [rep representationUsingType:NSBitmapImageFileTypePNG properties:@{}];
 }
 
 // -------------------------------------------------------------------------

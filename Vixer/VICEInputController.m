@@ -20,6 +20,14 @@
 @property (nonatomic, weak)   VICEMetalView *view;
 @property (nonatomic, strong, nullable) id keyboardMonitor;
 @property (nonatomic, strong, nullable) id mouseMonitor;
+// Auto-fire state (main-thread only)
+@property (nonatomic, strong, nullable) NSTimer *autoFireTimer;
+@property (nonatomic) BOOL autoFirePhase;
+@property (nonatomic) VICEJoystickState lastDirState;  // directional + fire2 bits, no fire1
+@property (nonatomic) BOOL fireButtonHeld;             // physical A/X button state
+@property (nonatomic) BOOL menuButtonHeld;             // Start/Menu button state
+@property (nonatomic) BOOL optionsButtonHeld;          // Select/Options button state
+@property (nonatomic) BOOL yButtonHeld;                // Y button state (→ Space)
 @end
 
 
@@ -33,6 +41,8 @@
         _gamepadJoystickPort   = VICEJoystickPort2;
         _mouseJoystickPort     = VICEJoystickPort2;
         _mouseJoystickEnabled  = NO;
+        _autoFireRate          = 8;
+        _autoFireEnabled       = NO;
 
         [self _installEventMonitors];
         [self _setupGameControllerNotifications];
@@ -216,39 +226,144 @@
         VICEEmulator *emulator = self.session.emulator;
         if (!emulator) return;
 
-        // Read the port assignment dynamically so inspector changes take effect
-        // immediately even on an already-connected controller.
         VICEJoystickPort port = self.gamepadJoystickPort;
 
-        VICEJoystickState state = VICEJoystickNone;
+        // Directional state — does NOT include fire1 (handled separately for auto-fire).
+        VICEJoystickState dirState = VICEJoystickNone;
 
-        // D-pad
+        // D-pad / left stick
         if (gamepad.dpad.left.isPressed  || gamepad.leftThumbstick.xAxis.value < -0.5)
-            state |= VICEJoystickLeft;
+            dirState |= VICEJoystickLeft;
         if (gamepad.dpad.right.isPressed || gamepad.leftThumbstick.xAxis.value >  0.5)
-            state |= VICEJoystickRight;
+            dirState |= VICEJoystickRight;
         if (gamepad.dpad.up.isPressed    || gamepad.leftThumbstick.yAxis.value >  0.5)
-            state |= VICEJoystickUp;
+            dirState |= VICEJoystickUp;
         if (gamepad.dpad.down.isPressed  || gamepad.leftThumbstick.yAxis.value < -0.5)
-            state |= VICEJoystickDown;
+            dirState |= VICEJoystickDown;
 
-        // Buttons → fire & jump
-        if (gamepad.buttonA.isPressed || gamepad.buttonX.isPressed)
-            state |= VICEJoystickFire1;
+        // B = jump up (immediate, never auto-fired)
         if (gamepad.buttonB.isPressed)
-            state |= VICEJoystickUp;
-        if (gamepad.buttonY.isPressed)
-            state |= VICEJoystickFire2;
+            dirState |= VICEJoystickUp;
 
-        [emulator setJoystickState:state forPort:port];
+        // Y → Space bar (0x31)
+        BOOL yHeld = gamepad.buttonY.isPressed;
+        if (yHeld != self.yButtonHeld) {
+            self.yButtonHeld = yHeld;
+            if (yHeld) {
+                [emulator keyDownWithMacKeyCode:0x31 modifiers:0];
+            } else {
+                [emulator keyUpWithMacKeyCode:0x31 modifiers:0];
+            }
+        }
 
-        // Any non-zero gamepad input (button or stick) ends warp-until-input.
-        if (state != VICEJoystickNone) {
+        // A / X = fire1 — goes through auto-fire if enabled.
+        BOOL fireHeld = gamepad.buttonA.isPressed || gamepad.buttonX.isPressed;
+
+        // Store for auto-fire timer to read.
+        self.lastDirState = dirState;
+
+        if (self.isAutoFireEnabled) {
+            BOOL wasHeld = self.fireButtonHeld;
+            self.fireButtonHeld = fireHeld;
+            if (fireHeld && !wasHeld) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self _startAutoFire]; });
+            } else if (!fireHeld && wasHeld) {
+                dispatch_async(dispatch_get_main_queue(), ^{ [self _stopAutoFire]; });
+            }
+            // Push directional update immediately; fire is handled by the timer.
+            [emulator setJoystickState:dirState forPort:port];
+        } else {
+            VICEJoystickState state = dirState;
+            if (fireHeld) state |= VICEJoystickFire1;
+            [emulator setJoystickState:state forPort:port];
+        }
+
+        // Menu (Start) button → Run/Stop (Mac Escape, 0x35)
+        BOOL menuHeld = gamepad.buttonMenu.isPressed;
+        if (menuHeld != self.menuButtonHeld) {
+            self.menuButtonHeld = menuHeld;
+            if (menuHeld) {
+                [emulator keyDownWithMacKeyCode:0x35 modifiers:0];
+            } else {
+                [emulator keyUpWithMacKeyCode:0x35 modifiers:0];
+            }
+        }
+
+        // Options (Select) button → Return (0x24); not present on all controllers.
+        if (gamepad.buttonOptions) {
+            BOOL optionsHeld = gamepad.buttonOptions.isPressed;
+            if (optionsHeld != self.optionsButtonHeld) {
+                self.optionsButtonHeld = optionsHeld;
+                if (optionsHeld) {
+                    [emulator keyDownWithMacKeyCode:0x24 modifiers:0];
+                } else {
+                    [emulator keyUpWithMacKeyCode:0x24 modifiers:0];
+                }
+            }
+        }
+
+        // Any non-zero input ends warp-until-input.
+        VICEJoystickState totalState = dirState | (fireHeld ? VICEJoystickFire1 : 0);
+        if (totalState != VICEJoystickNone) {
             dispatch_async(dispatch_get_main_queue(), ^{
                 [emulator disableWarpUntilInput];
             });
         }
     };
+}
+
+// -------------------------------------------------------------------------
+// Auto-fire  (all methods must run on the main thread)
+// -------------------------------------------------------------------------
+
+- (void)_startAutoFire
+{
+    [_autoFireTimer invalidate];
+    _autoFirePhase = NO;
+    NSTimeInterval halfPeriod = 0.5 / (NSTimeInterval)MAX(1, _autoFireRate);
+    _autoFireTimer = [NSTimer scheduledTimerWithTimeInterval:halfPeriod
+                                                      target:self
+                                                    selector:@selector(_autoFireTick:)
+                                                    userInfo:nil
+                                                     repeats:YES];
+}
+
+- (void)_stopAutoFire
+{
+    [_autoFireTimer invalidate];
+    _autoFireTimer = nil;
+    // Immediately clear fire1 so the button doesn't get stuck on.
+    [self.session.emulator setJoystickState:_lastDirState forPort:_gamepadJoystickPort];
+}
+
+- (void)_autoFireTick:(NSTimer *)t
+{
+    if (!_fireButtonHeld) {
+        [self _stopAutoFire];
+        return;
+    }
+    _autoFirePhase = !_autoFirePhase;
+    VICEJoystickState st = _lastDirState;
+    if (_autoFirePhase) st |= VICEJoystickFire1;
+    [self.session.emulator setJoystickState:st forPort:_gamepadJoystickPort];
+}
+
+- (void)setAutoFireEnabled:(BOOL)autoFireEnabled
+{
+    _autoFireEnabled = autoFireEnabled;
+    if (!autoFireEnabled) {
+        [_autoFireTimer invalidate];
+        _autoFireTimer = nil;
+        _fireButtonHeld = NO;
+    }
+}
+
+- (void)setAutoFireRate:(NSUInteger)autoFireRate
+{
+    _autoFireRate = MAX(1, autoFireRate);
+    if (_autoFireTimer.isValid) {
+        [self _startAutoFire];  // restart at new rate
+    }
 }
 
 @end

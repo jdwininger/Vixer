@@ -119,6 +119,42 @@ typedef NS_OPTIONS(uint16_t, VICEJoystickState) {
 /** Enable true drive emulation (cycle-accurate; required for some copy-protected disks). */
 @property (nonatomic) BOOL trueDriveEmulation;
 
+/** Whether the SID chip's internal filter is enabled (YES by default). */
+@property (nonatomic) BOOL sidFilterEnabled;
+
+/**
+ * reSID sampling method:
+ *   0 = fast (no interpolation)
+ *   1 = interpolating
+ *   2 = resampling (best quality, higher CPU cost)
+ * Maps to the VICE "SidResidSampling" resource.
+ */
+@property (nonatomic) NSUInteger sidSamplingMethod;
+
+/**
+ * Enable the RAM Expansion Unit (REU).
+ * Maps to the VICE "REUCartridgeEnabled" resource.
+ * Takes effect after a hard reset.
+ */
+@property (nonatomic) BOOL reuEnabled;
+
+/**
+ * REU size in kilobytes (128, 256, 512, 1024, 2048, 4096, 8192, or 16384).
+ * Maps to the VICE "REUsize" resource.
+ * Takes effect after a hard reset.
+ */
+@property (nonatomic) NSUInteger reuSize;
+
+/**
+ * VICII border display mode:
+ *   0 = normal  (small border, default)
+ *   1 = full    (show full border area)
+ *   2 = debug   (extra-wide border)
+ *   3 = no border
+ * Maps to the VICE "VICIIBorderMode" resource.
+ */
+@property (nonatomic) NSUInteger borderMode;
+
 /** Warp mode: run as fast as possible, skipping frame pacing. */
 @property (nonatomic, getter=isWarpEnabled) BOOL warpEnabled;
 

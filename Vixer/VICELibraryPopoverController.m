@@ -9,6 +9,7 @@
 
 #import "VICELibraryPopoverController.h"
 #import "VICEGamebox.h"
+#import "VICEWindowController.h"
 #import <QuartzCore/QuartzCore.h>
 
 // ── Layout ────────────────────────────────────────────────────────────────────
@@ -21,8 +22,7 @@ static const CGFloat kCellCornerR     =  10.0;
 static NSString * const kGamesFolder = @"C64 Games";
 static NSString * const kCellID      = @"VICELibraryCell";
 
-#define kDrawerBG     [NSColor colorWithSRGBRed:0.10 green:0.10 blue:0.12 alpha:1.0]
-#define kCardPlaceBG  [NSColor colorWithSRGBRed:0.18 green:0.18 blue:0.22 alpha:1.0]
+#define kCardPlaceBG  [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0]
 
 
 // =============================================================================
@@ -124,7 +124,7 @@ static NSString * const kCellID      = @"VICELibraryCell";
         iv.autoresizingMask = NSViewWidthSizable | NSViewHeightSizable;
         iv.imageScaling     = NSImageScaleProportionallyUpOrDown;
         iv.image            = art;
-        iv.contentTintColor = [NSColor colorWithWhite:0.35 alpha:1.0];
+        iv.contentTintColor = [NSColor colorWithSRGBRed:0.620 green:0.535 blue:0.410 alpha:1.0];
         [_cardView addSubview:iv];
     }
 
@@ -245,6 +245,7 @@ static NSString * const kCellID      = @"VICELibraryCell";
     NSCollectionView       *_collectionView;
     NSArray<VICEGamebox *> *_gameboxes;
     BOOL                    _isOpen;
+    NSWindow               *_parentWindow;  // window the drawer is attached to
 }
 
 // ── Data ─────────────────────────────────────────────────────────────────────
@@ -305,13 +306,23 @@ static NSString * const kCellID      = @"VICELibraryCell";
     NSURL *url = box.bundleURL;
     __weak VICELibraryPopoverController *ws = self;
     [(VICELibraryCellView *)item.view configureWithGamebox:box clickHandler:^{
-        [ws close];
-        [[NSDocumentController sharedDocumentController]
-             openDocumentWithContentsOfURL:url
-                                   display:YES
-                         completionHandler:^(NSDocument *d, BOOL wasOpen, NSError *err) {
-            if (err) [NSApp presentError:err];
-        }];
+        VICELibraryPopoverController *strong = ws;
+        if (!strong) return;
+        [strong close];
+        // Reuse the existing emulation window rather than opening a new one.
+        NSWindow *parent = strong->_parentWindow;
+        VICEWindowController *wc = (VICEWindowController *)parent.windowController;
+        if (wc) {
+            [wc loadGameboxURL:url];
+        } else {
+            // Fallback: no active emulation window, open normally.
+            [[NSDocumentController sharedDocumentController]
+                 openDocumentWithContentsOfURL:url
+                                       display:YES
+                             completionHandler:^(NSDocument *d, BOOL wasOpen, NSError *err) {
+                if (err) [NSApp presentError:err];
+            }];
+        }
     }];
     return item;
 }
@@ -336,7 +347,7 @@ static NSString * const kCellID      = @"VICELibraryCell";
     NSView *drawer = [[NSView alloc] initWithFrame:NSZeroRect];
     drawer.translatesAutoresizingMaskIntoConstraints = NO;
     drawer.wantsLayer = YES;
-    drawer.layer.backgroundColor = kDrawerBG.CGColor;
+    drawer.layer.backgroundColor = [NSColor colorWithSRGBRed:0.155 green:0.120 blue:0.090 alpha:1.0].CGColor;
 
     // Top separator
     NSBox *topSep = [[NSBox alloc] init];
@@ -347,7 +358,7 @@ static NSString * const kCellID      = @"VICELibraryCell";
     // "LIBRARY" monospaced header
     NSTextField *hdr = [NSTextField labelWithString:@"LIBRARY"];
     hdr.font      = [NSFont monospacedSystemFontOfSize:9.5 weight:NSFontWeightSemibold];
-    hdr.textColor = [NSColor colorWithWhite:0.45 alpha:1.0];
+    hdr.textColor = [NSColor colorWithSRGBRed:0.480 green:0.395 blue:0.300 alpha:1.0];
     hdr.translatesAutoresizingMaskIntoConstraints = NO;
     [drawer addSubview:hdr];
 
@@ -443,6 +454,7 @@ static NSString * const kCellID      = @"VICELibraryCell";
 
 - (void)_openForWindow:(NSWindow *)win
 {
+    _parentWindow = win;
     NSView *content = win.contentView;
     _drawerView = [self _buildDrawerView];
     [content addSubview:_drawerView];

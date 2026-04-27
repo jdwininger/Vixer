@@ -78,6 +78,11 @@ extern "C" int vice_run_main(int argc, char **argv);
     BOOL             _stopping;
     BOOL             _paused;
     BOOL             _warpUntilInput;     // YES while waiting for first user input to end warp
+    BOOL             _sidFilterEnabled;
+    NSUInteger       _sidSamplingMethod;
+    BOOL             _reuEnabled;
+    NSUInteger       _reuSize;
+    NSUInteger       _borderMode;
 }
 
 // -------------------------------------------------------------------------
@@ -168,7 +173,7 @@ static int jamCallback(const char *msg)
 {
     self = [super init];
     if (self) {
-        _emulatorQueue = dispatch_queue_create("com.vixer.emulator.vice", DISPATCH_QUEUE_SERIAL);
+        _emulatorQueue        = dispatch_queue_create("com.vixer.emulator.vice", DISPATCH_QUEUE_SERIAL);
         _useNTSC              = NO;
         _sidModel             = 0;   // MOS 6581
         _emulationSpeed       = 100; // normal speed
@@ -179,6 +184,11 @@ static int jamCallback(const char *msg)
         _sid3Address          = 0xDF00;
         _trueDriveEmulation   = YES;
         _warpEnabled          = NO;
+        _sidFilterEnabled     = YES;
+        _sidSamplingMethod    = 2;   // resampling (best quality)
+        _reuEnabled           = NO;
+        _reuSize              = 512; // 512 KB
+        _borderMode           = 0;   // normal
     }
     return self;
 }
@@ -242,6 +252,12 @@ static int jamCallback(const char *msg)
     // during every autostart; setting it to 0 here means the emulator
     // runs at normal C64 speed from the first frame.
     [args addObject:@"+autostart-warp"];    // AutostartWarp=0: no turbo during load
+
+    // Use direct RAM injection for .prg/.p00 files.
+    // The VICE default (mode 2) creates a temp disk image at AutostartPrgDiskImage
+    // which is NULL, causing autostart_prg to fail silently for PRG files.
+    // Mode 1 (INJECT) loads the PRG directly into C64 RAM — no disk path needed.
+    [args addObjectsFromArray:@[@"-autostartprgmode", @"1"]];
 
     if (self.dataDirectoryURL) {
         [args addObject:@"-directory"];
@@ -479,6 +495,56 @@ static int jamCallback(const char *msg)
     }
 }
 
+- (void)setSidFilterEnabled:(BOOL)sidFilterEnabled
+{
+    _sidFilterEnabled = sidFilterEnabled;
+    if (_running) {
+        mainlock_obtain();
+        resources_set_int("SidFilters", sidFilterEnabled ? 1 : 0);
+        mainlock_release();
+    }
+}
+
+- (void)setSidSamplingMethod:(NSUInteger)sidSamplingMethod
+{
+    _sidSamplingMethod = sidSamplingMethod;
+    if (_running) {
+        mainlock_obtain();
+        resources_set_int("SidResidSampling", (int)sidSamplingMethod);
+        mainlock_release();
+    }
+}
+
+- (void)setReuEnabled:(BOOL)reuEnabled
+{
+    _reuEnabled = reuEnabled;
+    if (_running) {
+        mainlock_obtain();
+        resources_set_int("REUCartridgeEnabled", reuEnabled ? 1 : 0);
+        mainlock_release();
+    }
+}
+
+- (void)setReuSize:(NSUInteger)reuSize
+{
+    _reuSize = reuSize;
+    if (_running) {
+        mainlock_obtain();
+        resources_set_int("REUsize", (int)reuSize);
+        mainlock_release();
+    }
+}
+
+- (void)setBorderMode:(NSUInteger)borderMode
+{
+    _borderMode = borderMode;
+    if (_running) {
+        mainlock_obtain();
+        resources_set_int("VICIIBorderMode", (int)borderMode);
+        mainlock_release();
+    }
+}
+
 
 // -------------------------------------------------------------------------
 // Canvas hookup — called by the video arch after canvas creation
@@ -618,9 +684,25 @@ extern "C" void vixer_emulator_canvas_created(video_canvas_t *canvas)
     // at runtime; reset it so the player does not see turbo mode).
     resources_set_int("AutostartWarp", 0);
 
-    int result = autostart_autodetect(url.fileSystemRepresentation,
-                                       NULL, 0,
-                                       AUTOSTART_MODE_RUN);
+    // Use direct RAM injection for PRG/P00 files so VICE does not try to
+    // create a temporary disk image (AutostartPrgDiskImage is NULL → fail).
+    // AUTOSTART_PRG_MODE_INJECT (1) loads the PRG directly into C64 RAM.
+    resources_set_int("AutostartPrgMode", 1);
+
+    // For .prg/.p00 files, call autostart_prg() directly instead of going
+    // through autostart_autodetect().  The autodetect path tries autostart_tape()
+    // first, which crashes (bad pointer in tape_image_detach_internal log_message)
+    // when the file is not actually a tape image.  Bypassing the probe avoids
+    // the crash and is faster since we already know the file type.
+    NSString *ext = url.pathExtension.lowercaseString;
+    int result;
+    if ([ext isEqualToString:@"prg"] || [ext isEqualToString:@"p00"]) {
+        result = autostart_prg(url.fileSystemRepresentation, AUTOSTART_MODE_RUN);
+    } else {
+        result = autostart_autodetect(url.fileSystemRepresentation,
+                                      NULL, 0,
+                                      AUTOSTART_MODE_RUN);
+    }
     mainlock_release();
 
     if (result != 0) {

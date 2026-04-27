@@ -22,25 +22,25 @@
 // -------------------------------------------------------------------------
 
 static NSColor * _backgroundColor(void) {
-    return [NSColor colorWithSRGBRed:0.12 green:0.12 blue:0.14 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.700 green:0.620 blue:0.500 alpha:1.0];
 }
 static NSColor * _borderColorMissing(void) {
-    return [NSColor colorWithSRGBRed:0.40 green:0.40 blue:0.45 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.430 green:0.350 blue:0.265 alpha:0.8];
 }
 static NSColor * _borderColorInstalled(void) {
-    return [NSColor colorWithSRGBRed:0.25 green:0.75 blue:0.40 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.20 green:0.65 blue:0.35 alpha:1.0];
 }
 static NSColor * _borderColorHighlight(void) {
-    return [NSColor colorWithSRGBRed:0.30 green:0.60 blue:1.00 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.215 green:0.170 blue:0.128 alpha:1.0];
 }
 static NSColor * _labelColor(void) {
-    return [NSColor colorWithSRGBRed:0.92 green:0.92 blue:0.94 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.118 green:0.086 blue:0.055 alpha:1.0];
 }
 static NSColor * _subtitleColor(void) {
-    return [NSColor colorWithSRGBRed:0.55 green:0.55 blue:0.60 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.380 green:0.305 blue:0.225 alpha:1.0];
 }
 static NSColor * _badgeColor(void) {
-    return [NSColor colorWithSRGBRed:0.25 green:0.75 blue:0.40 alpha:1.0];
+    return [NSColor colorWithSRGBRed:0.20 green:0.65 blue:0.35 alpha:1.0];
 }
 
 // -------------------------------------------------------------------------

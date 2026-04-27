@@ -1,104 +1,80 @@
 # Vixer
 
-A native macOS Commodore 64 emulator frontend built on top of [VICE 3.10](https://vice-emu.sourceforge.io/), inspired by and architecturally mirroring [Boxer](https://github.com/alectronic/Boxer) (the DOSBox frontend for macOS).
+**Vixer** is a native macOS app for playing Commodore 64 games. It wraps the accurate VICE emulator core in a polished, Mac-native interface — no command lines, no config files, no fuss.
 
-## Overview
+Think of it as the Mac experience for C64 that [Boxer](https://github.com/alectronic/Boxer) brought to DOS games.
 
-Vixer wraps the VICE x64sc (cycle-exact C64) core in a polished macOS application. It introduces the concept of a **gamebox** — a `.vixer` package bundle that groups a game's disk images, tapes, cartridges, snapshots, and cover art together in one place.
+---
 
-The app is structured to feel familiar to Boxer contributors:
+## Features
 
-| Vixer class | Boxer equivalent | Role |
-|---|---|---|
-| `VICEAppController` | `BXAppController` | App delegate & document controller |
-| `VICESession` | `BXSession` | NSDocument — owns one running C64 session |
-| `VICEEmulator` | `BXEmulator` | ObjC++ bridge to the VICE C core |
-| `VICEGamebox` | `BXGamebox` | NSBundle subclass for `.vixer` packages |
-| `VICEWindowController` | `BXDOSWindowController` | Manages the emulator window |
+### Game Library
+Vixer keeps all your C64 games organised in a browsable library. Each game can have its own cover art, so your collection looks as good as it plays. Launch any game with a double-click.
+
+### Gameboxes — one folder per game
+Every game lives in a **gamebox** (a `.vixer` file). A gamebox keeps all of a game's files together: disk images, tapes, cartridges, save states, and even scanned manuals. You can still open bare disk or tape images directly if you prefer.
+
+### Drag-and-drop everything
+Drop a `.d64`, `.t64`, `.tap`, `.crt`, or `.vixer` file onto the app to launch it instantly. Vixer figures out the file type and does the right thing automatically.
+
+### Save states
+Snapshot the exact state of your game at any moment and come back to it later — right in the middle of a level, cut-scene, or loading sequence.
+
+### Gamepad & joystick support
+Plug in any MFi-compatible gamepad and it works right away. Vixer maps the face buttons, d-pad, and shoulder buttons to C64 joystick directions and common keyboard shortcuts:
+
+| Button | Action |
+|---|---|
+| D-pad | Joystick directions |
+| A | Fire |
+| B | Jump (↑) |
+| Y | Space |
+| Menu (▶) | Run/Stop |
+| Options (≡) | Return |
+
+You can assign the gamepad to joystick port 1 or port 2 per game, and toggle auto-fire with a configurable rate.
+
+### Mouse as joystick
+Prefer mouse control? Enable mouse-as-joystick mode and steer with your trackpad or mouse — handy for games that use paddle-style input.
+
+### Per-game settings
+Every gamebox remembers its own hardware configuration independently. Change the TV standard, audio chip, or display style for one game without affecting any other.
+
+### Video & display options
+- **PAL or NTSC** — match the TV standard the game was designed for
+- **Rendering styles** — choose between a crisp pixel-perfect look or a softer CRT-style appearance
+- **Border mode** — show the full C64 border, a slim border, or none at all
+
+### Audio
+- Choose between the classic **6581** or the later **8580** SID chip — each has a distinct sound character
+- Up to **three SID chips** for games that support stereo or triple-SID music
+- Adjustable audio filter and sampling quality
+
+### Emulation controls
+- **CPU speed slider** — run at full speed, slow things down to catch fast sequences, or crank it up for quick tape loads
+- **Warp on startup** — automatically fast-forward through the loading screen until the game is ready, then snap back to normal speed
+- **True drive emulation** — enable cycle-accurate floppy drive behaviour for the most authentic experience (or turn it off for faster loads)
+
+### Expansion RAM (REU)
+Enable a RAM Expansion Unit (REU) for games and demos that support it, with sizes from 128 KB up to 16 MB.
+
+### Input inspector
+A live inspector panel lets you see exactly which joystick directions and buttons are being pressed in real time, with a visual layout that mirrors the physical gamepad.
+
+---
 
 ## Requirements
 
-- macOS 14.0 or later (Apple Silicon / arm64)
-- Xcode 15+
-- Autotools (`autoconf`, `automake`, `pkg-config`) — install via [Homebrew](https://brew.sh)
-- C64 ROM files (not included — see [C64 ROMs](#c64-roms))
+- **macOS 14.0 or later** (Apple Silicon)
+- C64 ROM files (see below)
 
-## Building
+## Getting the ROMs
 
-### 1. Build the VICE static library
+Vixer needs three Commodore 64 ROM files to run. These are not included due to copyright — you'll need to source them from your own hardware or a legal dump. Once you have them, drop them into Vixer's preferences and you're good to go.
 
-Run this once from the workspace root. It configures and compiles VICE 3.10 into `libvice_x64sc.a`:
+The files needed are: `basic`, `kernal`, and `chargen`.
 
-```bash
-./build_vice_lib.sh
-```
-
-Pass `--force-reconfigure` to re-run the VICE `./configure` step:
-
-```bash
-./build_vice_lib.sh --force-reconfigure
-```
-
-### 2. Open and build the Xcode project
-
-```bash
-open Vixer.xcodeproj
-```
-
-Build with **⌘B** or via the command line:
-
-```bash
-xcodebuild -project Vixer.xcodeproj -scheme Vixer -configuration Debug build
-```
-
-## C64 ROMs
-
-VICE requires Commodore ROM files to run. Place the following files in the `C64 ROMs/` folder at the workspace root:
-
-| File | Description |
-|---|---|
-| `basic` | BASIC interpreter ROM |
-| `kernal` | Kernal ROM |
-| `chargen` | Character generator ROM |
-
-These files are not redistributable and must be sourced from your own Commodore hardware or a legal ROM dump.
-
-## Gamebox Format
-
-A `.vixer` gamebox is a macOS package (directory) with the following structure:
-
-```
-MyGame.vixer/
-  Game Info.plist     ← launchers, identifier, metadata
-  Disks/              ← disk images (.d64, .g64, etc.)
-  Tapes/              ← tape images (.tap, .t64)
-  Cartridges/         ← cartridge images (.crt)
-  Snapshots/          ← save states (.vsf)
-  Documentation/      ← manuals, scans, etc.
-  cover.png           ← optional cover art
-```
-
-Vixer can also open bare disk/tape/cartridge images directly without a gamebox.
-
-## Architecture
-
-The VICE C core runs on its own pthread (via `USE_VICE_THREAD`). The `Vixer/arch/` directory provides the platform arch layer that VICE calls back into, delivering rendered video frames and input events to the Cocoa layer via `VICEEmulator` and its delegate protocol `VICEEmulatorDelegate`.
-
-```
-VICESession (main thread)
-    │  start / stop / attach media
-    ▼
-VICEEmulator (ObjC++ singleton)
-    │  VICE C API calls
-    ▼
-VICE x64sc core (VICE thread)
-    │  arch callbacks
-    ▼
-Vixer arch layer (video.c, vsyncarch.c, ui.c …)
-    │  frames / events
-    ▼
-VICEEmulatorDelegate → VICEWindowController → VICEMetalView
-```
+---
 
 ## License
 
