@@ -29,6 +29,8 @@ build_and_notarize.sh
 
 #Ignore IDE and editor config
 .vscode/
+.github/
+.github/workflows/
 
 #Ignore debug/helper scripts
 build_fast.sh
